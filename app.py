@@ -22,10 +22,11 @@ with db() as c:
   c.execute('INSERT OR IGNORE INTO products(id,name,cost,price,stock) VALUES(1,"白菊",90,100,500)')
 with db() as c:
  c.execute('BEGIN IMMEDIATE')
- for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""'})]:
+ for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""','receipt':'TEXT'})]:
   existing={r['name'] for r in c.execute('PRAGMA table_info('+table+')')}
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
+ c.execute('CREATE INDEX IF NOT EXISTS orders_receipt_idx ON orders(receipt)')
 @app.before_request
 def guard():
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
@@ -135,12 +136,18 @@ def confirm():
    if not p or p['stock']<q:return '在庫不足です。商品一覧に戻ってください',409
    if not session.get('admin') and request.form.get('price_'+str(pid))!=str(p['price']):return '価格が変更されました。再度確認してください',409
    items.append((p,q))
+  minute = datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y%m%d%H%M')
+  receipt = minute
+  sequence = 1
+  while c.execute('SELECT 1 FROM orders WHERE receipt=?', (receipt,)).fetchone():
+   sequence += 1
+   receipt = f'{minute}-{sequence:02d}'
   for p,q in items:
    c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
-   c.execute('INSERT INTO orders(member,product,qty,price,cost,method,delivery,batch,note) VALUES(?,?,?,?,?,?,?,?,?)',(m['id'],p['name'],q,p['price'],p['cost'],method,delivery.isoformat(),batch,note))
+   c.execute('INSERT INTO orders(member,product,qty,price,cost,method,delivery,batch,note,receipt) VALUES(?,?,?,?,?,?,?,?,?,?)',(m['id'],p['name'],q,p['price'],p['cost'],method,delivery.isoformat(),batch,note,receipt))
  if session.get('admin'):
   return redirect('/admin')
- flash('ご注文を受け付けました。')
+ flash(f'ご注文を受け付けました。受付番号 {receipt}')
  return redirect('/history')
 
 def limited(c,key):
@@ -163,7 +170,7 @@ def logout():session.clear();return redirect('/')
 def history():
  with db() as c:
   if not c.execute('SELECT 1 FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone():abort(403)
-  return page('<h1>注文履歴</h1>{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}<a class="secondary" href="/">商品一覧に戻る</a>{% for o in orders %}<section>{{o.product}} × {{o.qty}}本<br>{{o.price*o.qty}}円 / {{o.status}}<br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.batch}}</section>{% else %}<p class="panel">まだ注文はありません。</p>{% endfor %}',title='注文履歴',orders=c.execute('SELECT * FROM orders WHERE member=? ORDER BY id DESC',(session['member'],)).fetchall())
+  return page('<h1>注文履歴</h1>{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}<a class="secondary" href="/">商品一覧に戻る</a>{% for o in orders %}<section>{{o.product}} × {{o.qty}}本<br>{{o.price*o.qty}}円 / {{o.status}}<br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}</section>{% else %}<p class="panel">まだ注文はありません。</p>{% endfor %}',title='注文履歴',orders=c.execute('SELECT * FROM orders WHERE member=? ORDER BY id DESC',(session['member'],)).fetchall())
 @app.route('/admin',methods=['GET','POST'])
 def admin():
  if request.method=='POST':
@@ -176,7 +183,7 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.receipt or o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)

@@ -52,6 +52,7 @@ def login_form(message=None):
  <div class="login-intro">
  <p class="market-audience">花店・お取引先様専用</p><h1>生花のご注文</h1>
  <p>商品写真・単価・在庫を確認し、そのままご注文いただけます。</p>
+ <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
  <dl class="market-details"><div><dt>納品日</dt><dd>月・水・金</dd></div><div><dt>受け取り</dt><dd>市場引取・配達</dd></div></dl>
  </div>
  <form class="panel login" method="post" action="/login">
@@ -70,6 +71,7 @@ def home():
   if not m:return login_form()
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
+  <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">ご希望の商品に本数を入力してください。</p>

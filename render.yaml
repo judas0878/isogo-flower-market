@@ -10,7 +10,3 @@ services:
     autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn your_application.wsgi
-    disk:
-      name: market-data
-      mountPath: /var/data
-      sizeGB: 1

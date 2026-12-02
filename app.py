@@ -1,7 +1,13 @@
 import os, sqlite3, secrets, hmac, time
-from flask import Flask, request, session, redirect, render_template_string, abort
+from io import BytesIO
+from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
+from flask import Response, Flask, request, session, redirect, render_template_string, abort
 from werkzeug.security import generate_password_hash, check_password_hash
+register_heif_opener(thumbnails=False)
 app=Flask(__name__)
+PHOTO_LIMIT = 20 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = PHOTO_LIMIT + 64 * 1024
 app.secret_key=os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Lax',SESSION_COOKIE_SECURE=(os.environ.get('HTTPS')=='1' or os.environ.get('RENDER')=='true'))
 DB=os.environ.get('DB_PATH', '/var/data/market.db' if os.environ.get('RENDER')=='true' else 'market.db')
@@ -9,6 +15,7 @@ def db():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; return c
 with db() as c:
  c.executescript('CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,name TEXT,pin TEXT,active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,cost INTEGER,price INTEGER,stock INTEGER); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,member TEXT,product TEXT,qty INTEGER,price INTEGER,cost INTEGER,method TEXT,status TEXT DEFAULT "未確認",created TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,n INTEGER,t REAL);')
+ c.execute('CREATE TABLE IF NOT EXISTS product_photos (product_id INTEGER PRIMARY KEY, jpeg BLOB NOT NULL)')
  if os.environ.get('DEMO')=='1' and os.environ.get('RENDER')!='true':
   c.execute('INSERT OR IGNORE INTO members VALUES(?,?,?,1)',('1001','テスト花店',generate_password_hash('1234')))
   c.execute('INSERT OR IGNORE INTO products(id,name,cost,price,stock) VALUES(1,"白菊",90,100,500)')
@@ -111,24 +118,69 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}">商品写真URL（HTTPS）<input name="photo" value="{{p.photo if p else ''}}">原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}">{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)
  with db() as c:c.execute("UPDATE orders SET status=CASE status WHEN '未確認' THEN '受付済' WHEN '受付済' THEN '仕分け済' ELSE '完了' END WHERE id=?",(request.form['id'],))
  return redirect('/admin')
+@app.errorhandler(413)
+def photo_too_large(error):
+ return page('<p>写真は20 MB以下にしてください。</p><a href="/admin">管理画面へ戻る</a>'), 413
+
+@app.get('/product-photo/<int:product_id>')
+def product_photo(product_id):
+ with db() as c:
+  if not session.get('admin') and not c.execute(
+      'SELECT 1 FROM members WHERE id=? AND active=1', (session.get('member'),)
+  ).fetchone():
+   abort(403)
+  photo = c.execute('SELECT jpeg FROM product_photos WHERE product_id=?', (product_id,)).fetchone()
+ if photo is None:
+  abort(404)
+ return Response(photo['jpeg'], mimetype='image/jpeg', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+def encode_product_photo(upload):
+ contents = upload.stream.read(PHOTO_LIMIT + 1)
+ if len(contents) > PHOTO_LIMIT:
+  abort(413)
+ with Image.open(BytesIO(contents), formats=('JPEG', 'PNG', 'WEBP', 'HEIF')) as image:
+  if image.width * image.height > 60_000_000:
+   raise ValueError('Image dimensions exceed the processing limit')
+  image.thumbnail((1600, 1600))
+  image = ImageOps.exif_transpose(image).convert('RGBA')
+  # Re-encode only pixels, dropping metadata such as GPS coordinates.
+  jpeg = Image.new('RGB', image.size, 'white')
+  jpeg.paste(image, mask=image.getchannel('A'))
+  with BytesIO() as output:
+   jpeg.save(output, format='JPEG', quality=85)
+   return output.getvalue()
+
 @app.post('/product')
 def product():
  if not session.get('admin'):abort(403)
  try:nums=[int(request.form[k]) for k in ('cost','price','stock')]
  except ValueError:abort(400)
  if min(nums)<0 or not request.form['name'].strip():abort(400)
- photo=request.form.get('photo','').strip()
- if photo and not photo.startswith('https://'):abort(400)
+ upload = request.files.get('photo_file')
+ jpeg = None
+ if upload and upload.filename:
+  try:
+   jpeg = encode_product_photo(upload)
+  except (OSError, ValueError, SyntaxError, RuntimeError, Image.DecompressionBombError):
+   return page('<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="/admin">管理画面へ戻る</a>'), 400
  with db() as c:
-  vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''),photo)
-  if request.form['id']:c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=?,photo=? WHERE id=?',(*vals,request.form['id']))
-  else:c.execute('INSERT INTO products(name,cost,price,stock,origin,spec,photo) VALUES(?,?,?,?,?,?,?)',vals)
+  vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
+  product_id = request.form['id']
+  if product_id:
+   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=? WHERE id=?', (*vals, product_id))
+   if not updated.rowcount:
+    abort(404)
+  else:
+   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec) VALUES(?,?,?,?,?,?)', vals).lastrowid
+  if jpeg is not None:
+   c.execute('INSERT OR REPLACE INTO product_photos (product_id,jpeg) VALUES (?,?)', (product_id,jpeg))
+   c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))
  return redirect('/admin')
 @app.post('/member')
 def member():

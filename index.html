@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>横浜磯子生花市場｜会員注文サイト</title>
+<style>
+:root{--green:#176b45;--light:#f3f7f4;--ink:#20332a;--muted:#66756c;--line:#dce7df}
+*{box-sizing:border-box}body{margin:0;background:var(--light);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP",sans-serif}
+header{background:var(--green);color:white;padding:18px 16px;position:sticky;top:0;z-index:2}
+.head{max-width:1050px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-weight:800;font-size:19px}.sub{font-size:12px;opacity:.85;margin-top:3px}
+main{max-width:1050px;margin:22px auto;padding:0 14px}.panel{background:white;border:1px solid var(--line);border-radius:15px;padding:17px;margin-bottom:16px;box-shadow:0 2px 9px #193c2510}
+h1{font-size:22px;margin:4px 0 8px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+input,select,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #cbd8ce;background:white;color:var(--ink)}
+input,select{min-width:0}button{cursor:pointer;font-weight:700}
+.primary{background:var(--green);color:white;border:0}.soft{background:#eaf3ed;color:var(--green);border:0}
+.tabs{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}.tab{background:#e4eee7;color:var(--green)}.tab.active{background:var(--green);color:white}
+.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.product{border:1px solid var(--line);border-radius:13px;overflow:hidden;background:white}
+.photo{height:112px;background:linear-gradient(135deg,#e8f2e9,#d3e6d8);display:grid;place-items:center;font-size:43px}
+.info{padding:13px}.name{font-weight:800;font-size:16px}.detail{font-size:12px;color:var(--muted);margin:5px 0 10px}
+.price{font-size:18px;font-weight:800;color:var(--green);margin:8px 0}
+.qty{width:76px;text-align:center}.cartline{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
+.full{width:100%}.hidden{display:none!important}.notice{background:#fff8e7;border:1px solid #f0dfb5;padding:11px;border-radius:10px;font-size:13px}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:24px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line)}
+@media(max-width:560px){.head{align-items:flex-start}.brand{font-size:16px}main{margin:14px auto}.panel{padding:14px}h1{font-size:20px}}
+</style></head>
+<body>
+<header><div class="head"><div><div class="brand">🌿 横浜磯子生花市場</div><div class="sub">会員様向け 注文ページ</div></div><button class="soft" id="logout" onclick="logout()" style="display:none">ログアウト</button></div></header>
+<main>
+<section id="login" class="panel">
+<h1>会員ログイン</h1><p class="muted">会員番号とパスワードを入力してください。</p>
+<div class="row"><input id="member" placeholder="会員番号" autocomplete="username" style="flex:1"><input id="pass" placeholder="パスワード" type="password" autocomplete="current-password" style="flex:1"></div>
+<div class="row" style="margin-top:12px"><button class="primary grow" onclick="login()">ログイン</button><button class="soft" onclick="demoLogin()">デモで見る</button></div>
+<p class="muted">※デモ画面では「デモで見る」から商品をご確認いただけます。</p>
+<div id="loginmsg" class="muted"></div></section>
+<section id="shop" class="hidden">
+<div class="panel"><h1>商品を選んで注文</h1><p class="muted">商品を選び、数量を入力してください。注文内容は送信前に確認できます。</p>
+<div class="row"><label class="muted">納品希望日</label><input type="date" id="delivery"></div>
+<div class="tabs"><button class="tab active" onclick="filter('all',this)">すべて</button><button class="tab" onclick="filter('菊類',this)">菊類</button><button class="tab" onclick="filter('洋花',this)">洋花</button><button class="tab" onclick="filter('仏花・墓花',this)">仏花・墓花</button></div>
+<div id="products" class="products"></div></div>
+<div class="panel"><h2>🧺 注文内容</h2><div id="cart"><p class="muted">商品がまだ選択されていません。</p></div><div class="row" style="margin-top:12px"><div class="grow"><b>合計：<span id="total">0</span>円</b></div><button class="primary" onclick="confirmOrder()">注文内容を確認</button></div></div>
+</section>
+<section id="confirm" class="panel hidden"><h2>注文内容の確認</h2><div id="confirmbody"></div><div class="row" style="margin-top:14px"><button class="soft grow" onclick="backShop()">戻って修正</button><button class="primary grow" onclick="sendOrder()">この内容で注文する</button></div></section>
+<section id="done" class="panel hidden"><h1>ご注文ありがとうございます</h1><p>デモ注文を受け付けました。</p><p class="notice">これは画面確認用のデモです。実際の市場への注文送信・保存はまだ行われません。</p><button class="primary full" onclick="resetShop()">続けて注文する</button></section>
+<section id="admin" class="panel hidden"><h1>管理画面（デモ）</h1><p class="notice">管理画面の見本です。実際の注文データとは接続されていません。</p><h2>商品一覧</h2><div id="adminproducts"></div><h2 style="margin-top:18px">注文管理</h2><p class="muted">本番版では注文一覧、電話注文登録、納品日別仕分け、CSV出力を追加します。</p><button class="soft" onclick="show('shop')">お客様画面へ戻る</button></section>
+</main><footer>有限会社 横浜磯子生花市場</footer>
+<script>
+const items=[
+{id:1,n:'輪菊（白）',c:'菊類',d:'産地：愛知県｜等級：秀',p:180,u:'束',e:'🌼'},
+{id:2,n:'小菊（黄）',c:'菊類',d:'産地：長野県｜等級：優',p:220,u:'束',e:'🌼'},
+{id:3,n:'スプレー菊',c:'菊類',d:'産地：愛知県｜等級：秀',p:260,u:'束',e:'💐'},
+{id:4,n:'バラ（赤）',c:'洋花',d:'産地：静岡県｜等級：60cm',p:480,u:'本',e:'🌹'},
+{id:5,n:'カーネーション',c:'洋花',d:'産地：コロンビア｜等級：秀',p:350,u:'束',e:'🌸'},
+{id:6,n:'仏花セット',c:'仏花・墓花',d:'内容：季節の花｜規格：標準',p:500,u:'束',e:'💐'},
+{id:7,n:'墓花セット',c:'仏花・墓花',d:'内容：季節の花｜規格：大',p:700,u:'束',e:'💐'}
+];let cart={};let current='all';
+function show(id){['login','shop','confirm','done','admin'].forEach(x=>document.getElementById(x).classList.toggle('hidden',x!==id))}
+function login(){let m=document.getElementById('member').value.trim(),p=document.getElementById('pass').value;if(m==='admin'&&p==='demo123'){document.getElementById('logout').style.display='block';show('admin');renderAdmin()}else if(m&&p){document.getElementById('loginmsg').textContent='デモでは「デモで見る」をご利用ください。'}else document.getElementById('loginmsg').textContent='会員番号とパスワードを入力してください。'}
+function demoLogin(){document.getElementById('logout').style.display='block';show('shop');render()}
+function logout(){cart={};document.getElementById('logout').style.display='none';show('login')}
+function filter(c,b){current=c;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');render()}
+function render(){let list=items.filter(x=>current==='all'||x.c===current);document.getElementById('products').innerHTML=list.map(x=>`<article class="product"><div class="photo">${x.e}</div><div class="info"><div class="name">${x.n}</div><div class="detail">${x.d}</div><div class="price">${x.p.toLocaleString()}円 <small style="font-size:12px">／${x.u}</small></div><div class="row"><input class="qty" type="number" min="0" step="1" value="${cart[x.id]||0}" aria-label="${x.n}の数量" onchange="setQty(${x.id},this.value)"><button class="soft grow" onclick="add(${x.id})">＋ 数量を追加</button></div></div></article>`).join('');renderCart()}
+function setQty(id,v){cart[id]=Math.max(0,parseInt(v)||0);renderCart()}
+function add(id){cart[id]=(cart[id]||0)+1;render()}
+function renderCart(){let chosen=items.filter(x=>cart[x.id]>0);document.getElementById('cart').innerHTML=chosen.length?chosen.map(x=>`<div class="cartline"><span>${x.n} × ${cart[x.id]}${x.u}</span><b>${(x.p*cart[x.id]).toLocaleString()}円</b></div>`).join(''):'<p class="muted">商品がまだ選択されていません。</p>';document.getElementById('total').textContent=chosen.reduce((s,x)=>s+x.p*cart[x.id],0).toLocaleString()}
+function confirmOrder(){if(!items.some(x=>cart[x.id]>0)){alert('商品を選択してください');return}if(!document.getElementById('delivery').value){alert('納品希望日を選択してください');return}let chosen=items.filter(x=>cart[x.id]>0);document.getElementById('confirmbody').innerHTML=`<p>納品希望日：<b>${document.getElementById('delivery').value}</b></p>`+chosen.map(x=>`<div class="cartline"><span>${x.n} × ${cart[x.id]}${x.u}</span><b>${(x.p*cart[x.id]).toLocaleString()}円</b></div>`).join('')+`<h2>合計 ${chosen.reduce((s,x)=>s+x.p*cart[x.id],0).toLocaleString()}円</h2>`;show('confirm')}
+function backShop(){show('shop')}
+function sendOrder(){show('done')}
+function resetShop(){cart={};render();show('shop')}
+function renderAdmin(){document.getElementById('adminproducts').innerHTML='<table><tr><th>商品名</th><th>分類</th><th>価格</th></tr>'+items.map(x=>`<tr><td>${x.n}</td><td>${x.c}</td><td>${x.p}円/${x.u}</td></tr>`).join('')+'</table>'}
+render();
+</script></body></html>

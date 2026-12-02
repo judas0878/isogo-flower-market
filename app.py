@@ -183,11 +183,11 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">商品登録・変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">商品登録・変更</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
 <p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
 {% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
 <p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
-<p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+<p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)
@@ -291,15 +291,40 @@ def product():
    c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))
  flash('商品情報を保存しました。')
  return redirect(url_for('admin_products'))
+def member_registration_form(error=None, member_id='', name=''):
+ return page('''<a class="secondary" href="{{url_for('admin')}}">注文一覧に戻る</a>
+<h1>会員登録</h1>
+{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
+{% if error %}<p class="error" role="alert">{{error}}</p>{% endif %}
+<form method="post" action="{{url_for('member')}}">
+ <input type="hidden" name="csrf" value="{{csrf}}">
+ <label>会員番号<input name="id" value="{{member_id}}" required></label>
+ <label>店舗名<input name="name" value="{{name}}" required></label>
+ <label>暗証番号（4桁）<input type="password" name="pin" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" required></label>
+ <button>会員を登録</button>
+</form>''',title='会員登録',error=error,member_id=member_id,name=name)
+
+@app.get('/admin/members')
+def admin_members():
+ if not session.get('admin'):abort(403)
+ return member_registration_form()
+
 @app.post('/member')
 def member():
  if not session.get('admin'):abort(403)
- pin=request.form['pin'];
- if len(pin)!=4 or not pin.isascii() or not pin.isdigit():abort(400)
+ member_id=request.form.get('id','').strip()
+ name=request.form.get('name','').strip()
+ pin=request.form.get('pin','')
+ if not member_id or not name:
+  return member_registration_form('会員番号と店舗名を入力してください。',member_id,name),400
+ if len(pin)!=4 or not pin.isascii() or not pin.isdigit():
+  return member_registration_form('暗証番号は半角数字4桁で入力してください。',member_id,name),400
  try:
-  with db() as c:c.execute('INSERT INTO members VALUES(?,?,?,1)',(request.form['id'],request.form['name'],generate_password_hash(pin)))
- except sqlite3.IntegrityError:return '会員番号が重複しています',409
- return redirect('/admin')
+  with db() as c:c.execute('INSERT INTO members VALUES(?,?,?,1)',(member_id,name,generate_password_hash(pin)))
+ except sqlite3.IntegrityError:
+  return member_registration_form('この会員番号はすでに登録されています。',member_id,name),409
+ flash(f'{name}（会員番号 {member_id}）を登録しました。')
+ return redirect(url_for('admin_members'))
 @app.get('/phone')
 def phone():
  if not session.get('admin'):abort(403)

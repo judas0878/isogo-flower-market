@@ -233,8 +233,33 @@ def admin_products():
  return page('''<a class="secondary" href="/admin">注文一覧に戻る</a>
 <h1>商品登録・変更</h1>
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
-{% for p in [none]+products %}
-{% if loop.first %}<h2>新しい商品を登録</h2>{% elif loop.index == 2 %}<h2>登録済みの商品を変更</h2>{% endif %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>{{'変更を保存' if p else '商品を登録'}}</button></form>{% endfor %}''',title='商品登録・変更',products=products)
+{% macro product_form(p) %}
+<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select><label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
+{% endmacro %}
+<details class="panel">
+  <summary style="cursor:pointer;font-weight:750">新しい商品を登録</summary>
+  {{ product_form(none) }}
+</details>
+<h2>登録済みの商品</h2>
+<div class="product-grid" style="align-items:start">
+{% for p in products %}
+  <section class="product">
+    {% if p.photo %}<img src="{{ p.photo }}" alt="" loading="lazy">{% endif %}
+    <div style="padding:1rem">
+      <p class="help" style="margin:0">{{ p.category or '未分類' }}</p>
+      <h3 style="margin:.25rem 0">{{ p.name }}</h3>
+      {% if p.origin or p.spec %}<p style="margin:.25rem 0">{{ [p.origin, p.spec]|select|join(' / ') }}</p>{% endif %}
+      <p><strong>販売 {{ '{:,}'.format(p.price) }}円</strong><br>在庫 {{ p.stock }}</p>
+      <details>
+        <summary style="cursor:pointer;min-height:44px;padding:.25rem 0;font-weight:750">商品を編集</summary>
+        {{ product_form(p) }}
+      </details>
+    </div>
+  </section>
+{% else %}
+  <p>登録済みの商品はありません。</p>
+{% endfor %}
+</div>''',title='商品登録・変更',products=products)
 
 @app.post('/product')
 def product():

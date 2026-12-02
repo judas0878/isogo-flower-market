@@ -2,7 +2,7 @@ import os, sqlite3, secrets, hmac, time
 from io import BytesIO
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
-from flask import Response, Flask, request, session, redirect, render_template_string, abort
+from flask import Response, Flask, flash, request, session, redirect, render_template_string, abort
 from werkzeug.security import generate_password_hash, check_password_hash
 register_heif_opener(thumbnails=False)
 app=Flask(__name__)
@@ -29,15 +29,59 @@ def guard():
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
  if request.method=='POST' and not hmac.compare_digest(session['csrf'],request.form.get('csrf','')): abort(403)
 def token(): return '<input type="hidden" name="csrf" value="'+session['csrf']+'">'
-def page(body,**kw):
- return render_template_string('''<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>横浜磯子生花市場</title><style>body{font:18px sans-serif;background:#f2f6f1;color:#183b28;max-width:850px;margin:auto;padding:16px}section,form{background:white;padding:16px;margin:12px 0;border-radius:12px}input,select,button{font:inherit;padding:12px;margin:6px 0;max-width:100%;box-sizing:border-box}input,select{width:100%}button{background:#256344;color:white;border:0;border-radius:8px;width:100%}a{color:#256344}small{color:#52685a}</style><h2>横浜磯子生花市場</h2>'''+body,csrf=session['csrf'],**kw)
-def login_form(): return page('''<form method="post" action="/login"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>暗証番号<input name="pin" type="password" inputmode="numeric" required><button>ログイン</button></form><a href="/admin">市場スタッフ</a>''')
+def page(body, **kw):
+ return render_template_string("""<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title|default('注文サイト') }} | 横浜磯子生花市場</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css') }}">
+</head><body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="site-header"><div class="wrap brand">
+<span class="brand-mark" aria-hidden="true">花</span>
+<span>横浜磯子生花市場<small>生花卸・会員注文</small></span>
+</div></header>
+<main id="main" class="wrap" tabindex="-1">"""+body+"""</main>
+<footer class="site-footer"><div class="wrap">有限会社 横浜磯子生花市場</div></footer>
+</body></html>""", csrf=session['csrf'], **kw)
+
+def login_form(message=None):
+ return page("""<div class="login-layout">
+ <div class="login-intro"><h1>生花のご注文</h1><p>花店・お取引先様専用</p><p>納品は月・水・金。市場引取と配達をお選びいただけます。</p></div>
+ <form class="panel login" method="post" action="/login">
+ <h2>会員ログイン</h2>
+ {% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+ <input type="hidden" name="csrf" value="{{csrf}}">
+ <label for="member-id">会員番号</label><input id="member-id" name="id" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+ <label for="member-pin">暗証番号（4桁）</label><input id="member-pin" name="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" required>
+ <button>ログイン</button>
+ <p class="help">会員番号や暗証番号が分からない場合は、市場スタッフにお尋ねください。</p>
+ </form></div><p class="staff-link"><a href="/admin">市場スタッフ用 管理画面</a></p>""", title='会員ログイン', message=message)
 @app.get('/')
 def home():
  with db() as c:
   m=c.execute('SELECT * FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone()
   if not m:return login_form()
-  return page('''<p>{{m.name}} 様</p><a href="/history">注文履歴</a><form method="post" action="/basket"><input type="hidden" name="csrf" value="{{csrf}}">{% for p in products %}<section><h3>{{p.name}}</h3>{% if p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:180px;max-height:150px">{% endif %}{{p.origin}} / {{p.spec}}<br>単価 {{p.price}}円 / 本・在庫 {{p.stock}}本<label>注文数量<input name="q_{{p.id}}" type="number" min="0" max="{{p.stock}}" value="0"></label></section>{% endfor %}<label>希望納品日<input type="date" name="delivery" required></label><select name="method"><option>市場引取</option><option>配達</option></select>備考<input name="note" maxlength="500"><button>注文内容を確認する</button></form><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form>''',m=m,products=c.execute('SELECT * FROM products').fetchall())
+  return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
+  <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
+  <h1>商品一覧</h1>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
+  {% if products %}
+  <p class="lead">ご希望の商品に本数を入力してください。</p>
+  <form class="order-form" method="post" action="/basket"><input type="hidden" name="csrf" value="{{csrf}}">
+  <div class="product-grid">{% for p in products %}<article class="panel product">
+  {% if p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" loading="lazy">{% endif %}
+  <div class="product-details"><h2>{{p.name}}</h2>
+  {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
+  <p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
+  <p>{% if p.stock %}在庫 {{p.stock}}本{% else %}<strong>在庫なし</strong>{% endif %}</p>
+  {% if p.stock %}<label for="quantity-{{p.id}}">注文する本数</label><input id="quantity-{{p.id}}" name="q_{{p.id}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0">{% endif %}
+  </div></article>{% endfor %}</div>
+  <div class="panel delivery"><h2>納品日と受け取り方法</h2>
+  <label for="delivery">希望納品日（月・水・金）</label><input id="delivery" type="date" name="delivery" required>
+  <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
+  <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
+  <button>注文内容を確認する</button></div></form>
+  {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=c.execute('SELECT * FROM products').fetchall())
+
 @app.post('/basket')
 def basket():
  if not session.get('member'):abort(403)
@@ -51,16 +95,18 @@ def basket():
     if not p or q<1 or q>p['stock']:abort(400)
     items.append((p,q))
   except ValueError:abort(400)
-  if not items:abort(400)
+  if not items:
+   flash('注文する商品を1品以上選び、本数を入力してください。')
+   return redirect('/')
   session['order_token'] = secrets.token_hex(16)
-  return page('''<h3>注文確認</h3><form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="order_token" value="{{order_token}}">{% for p,q in items %}<section>{{p.name}} × {{q}}本 / {{p.price*q}}円<input type="hidden" name="q_{{p.id}}" value="{{q}}"><input type="hidden" name="price_{{p.id}}" value="{{p.price}}"></section>{% endfor %}<p>合計 {{total}}円</p><p>{{delivery}} / {{method}} / {{note}}</p><input type="hidden" name="delivery" value="{{delivery}}"><input type="hidden" name="method" value="{{method}}"><input type="hidden" name="note" value="{{note}}"><button>注文を確定する</button></form><a href="/">商品一覧へ戻る</a>''',items=items,order_token=session['order_token'],total=sum(p['price']*q for p,q in items),delivery=request.form.get('delivery',''),method=request.form.get('method',''),note=request.form.get('note',''))
+  return page('''<h1>注文内容の確認</h1><p>内容を確認し、下のボタンで注文を確定してください。</p><form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="order_token" value="{{order_token}}">{% for p,q in items %}<section>{{p.name}} × {{q}}本 / {{p.price*q}}円<input type="hidden" name="q_{{p.id}}" value="{{q}}"><input type="hidden" name="price_{{p.id}}" value="{{p.price}}"></section>{% endfor %}<p class="price">合計 {{'{:,}'.format(total)}}円</p><p>納品日 {{delivery}}<br>受け取り方法 {{method}}{% if note %}<br>備考 {{note}}{% endif %}</p><input type="hidden" name="delivery" value="{{delivery}}"><input type="hidden" name="method" value="{{method}}"><input type="hidden" name="note" value="{{note}}"><button>注文を確定する</button></form><a class="secondary" href="/">商品一覧へ戻る</a>''',items=items,order_token=session['order_token'],total=sum(p['price']*q for p,q in items),delivery=request.form.get('delivery',''),method=request.form.get('method',''),note=request.form.get('note',''))
 @app.post('/confirm')
 def confirm():
  from datetime import date,datetime
  from zoneinfo import ZoneInfo
  try:
   delivery=date.fromisoformat(request.form['delivery'])
-  if delivery<datetime.now(ZoneInfo('Asia/Tokyo')).date() or delivery.weekday() not in (0,2,4):return '納品日は月・水・金から選択してください',400
+  if delivery<datetime.now(ZoneInfo('Asia/Tokyo')).date() or delivery.weekday() not in (0,2,4):return page('<p class="error" role="alert">納品日は本日以降の月・水・金からお選びください。</p><a class="secondary" href="/">商品一覧に戻る</a>'),400
   quantities={int(k[2:]):int(v) for k,v in request.form.items() if k.startswith('q_') and v!='0'}
  except (ValueError,KeyError):abort(400)
  method=request.form.get('method');note=request.form.get('note','')
@@ -83,7 +129,10 @@ def confirm():
   for p,q in items:
    c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
    c.execute('INSERT INTO orders(member,product,qty,price,cost,method,delivery,batch,note) VALUES(?,?,?,?,?,?,?,?,?)',(m['id'],p['name'],q,p['price'],p['cost'],method,delivery.isoformat(),batch,note))
- return redirect('/admin' if session.get('admin') else '/history')
+ if session.get('admin'):
+  return redirect('/admin')
+ flash('ご注文を受け付けました。')
+ return redirect('/history')
 
 def limited(c,key):
  r=c.execute('SELECT * FROM attempts WHERE key=?',(key,)).fetchone(); now=time.time()
@@ -94,9 +143,9 @@ def login():
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   key='member:'+request.form['id']
-  if limited(c,key):return '15分後に再試行してください',429
+  if limited(c,key):return login_form('15分後にもう一度お試しください。'),429
   m=c.execute('SELECT * FROM members WHERE id=? AND active=1',(request.form['id'],)).fetchone()
-  if not m or not check_password_hash(m['pin'],request.form['pin']):return 'ログイン情報を確認してください',401
+  if not m or not check_password_hash(m['pin'],request.form['pin']):return login_form('会員番号と暗証番号を確認してください。'),401
   c.execute('DELETE FROM attempts WHERE key=?',(key,));session.clear();session['member']=m['id']
  return redirect('/')
 @app.post('/logout')
@@ -105,7 +154,7 @@ def logout():session.clear();return redirect('/')
 def history():
  with db() as c:
   if not c.execute('SELECT 1 FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone():abort(403)
-  return page('<a href="/">商品一覧</a>{% for o in orders %}<section>{{o.product}} × {{o.qty}}本<br>{{o.price*o.qty}}円 / {{o.status}}<br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.batch}}</section>{% endfor %}',orders=c.execute('SELECT * FROM orders WHERE member=? ORDER BY id DESC',(session['member'],)).fetchall())
+  return page('<h1>注文履歴</h1>{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}<a class="secondary" href="/">商品一覧に戻る</a>{% for o in orders %}<section>{{o.product}} × {{o.qty}}本<br>{{o.price*o.qty}}円 / {{o.status}}<br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.batch}}</section>{% else %}<p class="panel">まだ注文はありません。</p>{% endfor %}',title='注文履歴',orders=c.execute('SELECT * FROM orders WHERE member=? ORDER BY id DESC',(session['member'],)).fetchall())
 @app.route('/admin',methods=['GET','POST'])
 def admin():
  if request.method=='POST':

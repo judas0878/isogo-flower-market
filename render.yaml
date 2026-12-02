@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: isogo-flower-market
+    runtime: python
+    repo: https://github.com/judas0878/isogo-flower-market
+    branch: main
+    region: oregon
+    plan: starter
+    numInstances: 1
+    autoDeployTrigger: commit
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn your_application.wsgi
+    disk:
+      name: market-data
+      mountPath: /var/data
+      sizeGB: 1

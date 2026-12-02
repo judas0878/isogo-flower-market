@@ -27,6 +27,18 @@ with db() as c:
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
  c.execute('CREATE INDEX IF NOT EXISTS orders_receipt_idx ON orders(receipt)')
+# One-time cleanup on the production data volume.
+if os.environ.get('RENDER') == 'true' and DB == '/var/data/market.db':
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  test_products = c.execute('SELECT id FROM products WHERE stock=0 AND name IN (?,?)',
+                            ('写真登録の動作確認用', '写真登録の動作確認用（在庫0）')).fetchall()
+  if len(test_products) == 1:
+   product_id = test_products[0]['id']
+   c.execute('DELETE FROM product_photos WHERE product_id=?', (product_id,))
+   c.execute('DELETE FROM products WHERE id=?', (product_id,))
+ if test_products:
+  app.logger.warning('Photo test cleanup: matched=%s removed=%s', len(test_products), int(len(test_products) == 1))
 @app.before_request
 def guard():
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)

@@ -46,7 +46,11 @@ def page(body, **kw):
 
 def login_form(message=None):
  return page("""<div class="login-layout">
- <div class="login-intro"><h1>生花のご注文</h1><p>花店・お取引先様専用</p><p>納品は月・水・金。市場引取と配達をお選びいただけます。</p></div>
+ <div class="login-intro">
+ <p class="market-audience">花店・お取引先様専用</p><h1>生花のご注文</h1>
+ <p>商品写真・単価・在庫を確認し、そのままご注文いただけます。</p>
+ <dl class="market-details"><div><dt>納品日</dt><dd>月・水・金</dd></div><div><dt>受け取り</dt><dd>市場引取・配達</dd></div></dl>
+ </div>
  <form class="panel login" method="post" action="/login">
  <h2>会員ログイン</h2>
  {% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
@@ -63,23 +67,26 @@ def home():
   if not m:return login_form()
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
-  <h1>商品一覧</h1>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
+  <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">ご希望の商品に本数を入力してください。</p>
-  <form class="order-form" method="post" action="/basket"><input type="hidden" name="csrf" value="{{csrf}}">
-  <div class="product-grid">{% for p in products %}<article class="panel product">
+  <div class="catalog-search" hidden><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite"></p></div>
+  <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
+  <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
+  <div class="product-grid">{% for p in products %}<article class="panel product" data-search="{{p.name}} {{p.origin}} {{p.spec}}">
   {% if p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" loading="lazy">{% endif %}
   <div class="product-details"><h2>{{p.name}}</h2>
   {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
   <p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
-  <p>{% if p.stock %}在庫 {{p.stock}}本{% else %}<strong>在庫なし</strong>{% endif %}</p>
-  {% if p.stock %}<label for="quantity-{{p.id}}">注文する本数</label><input id="quantity-{{p.id}}" name="q_{{p.id}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0">{% endif %}
+  <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p>
+  {% if p.stock %}<label for="quantity-{{p.id}}">注文する本数</label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div>{% endif %}
   </div></article>{% endfor %}</div>
-  <div class="panel delivery"><h2>納品日と受け取り方法</h2>
+  <div class="panel delivery" id="delivery-details"><h2>納品日と受け取り方法</h2>
   <label for="delivery">希望納品日（月・水・金）</label><input id="delivery" type="date" name="delivery" required>
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
+  <script src="{{ url_for('static', filename='order.js') }}" defer></script>
   {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=c.execute('SELECT * FROM products').fetchall())
 
 @app.post('/basket')
@@ -99,7 +106,7 @@ def basket():
    flash('注文する商品を1品以上選び、本数を入力してください。')
    return redirect('/')
   session['order_token'] = secrets.token_hex(16)
-  return page('''<h1>注文内容の確認</h1><p>内容を確認し、下のボタンで注文を確定してください。</p><form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="order_token" value="{{order_token}}">{% for p,q in items %}<section>{{p.name}} × {{q}}本 / {{p.price*q}}円<input type="hidden" name="q_{{p.id}}" value="{{q}}"><input type="hidden" name="price_{{p.id}}" value="{{p.price}}"></section>{% endfor %}<p class="price">合計 {{'{:,}'.format(total)}}円</p><p>納品日 {{delivery}}<br>受け取り方法 {{method}}{% if note %}<br>備考 {{note}}{% endif %}</p><input type="hidden" name="delivery" value="{{delivery}}"><input type="hidden" name="method" value="{{method}}"><input type="hidden" name="note" value="{{note}}"><button>注文を確定する</button></form><a class="secondary" href="/">商品一覧へ戻る</a>''',items=items,order_token=session['order_token'],total=sum(p['price']*q for p,q in items),delivery=request.form.get('delivery',''),method=request.form.get('method',''),note=request.form.get('note',''))
+  return page('''<h1>注文内容の確認</h1><ol class="order-steps" aria-label="注文の流れ"><li>商品を選ぶ</li><li aria-current="step">注文確認</li><li>受付完了</li></ol><p>内容を確認し、下のボタンで注文を確定してください。</p><form method="post" action="/confirm"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="order_token" value="{{order_token}}">{% for p,q in items %}<section class="review-line"><strong>{{p.name}}</strong><span>{{q}}本 × {{'{:,}'.format(p.price)}}円</span><strong>{{'{:,}'.format(p.price*q)}}円</strong><input type="hidden" name="q_{{p.id}}" value="{{q}}"><input type="hidden" name="price_{{p.id}}" value="{{p.price}}"></section>{% endfor %}<p class="price">合計 {{'{:,}'.format(total)}}円</p><p>納品日 {{delivery}}<br>受け取り方法 {{method}}{% if note %}<br>備考 {{note}}{% endif %}</p><input type="hidden" name="delivery" value="{{delivery}}"><input type="hidden" name="method" value="{{method}}"><input type="hidden" name="note" value="{{note}}"><button>注文を確定する</button></form><a class="secondary" href="/">商品一覧へ戻る</a>''',items=items,order_token=session['order_token'],total=sum(p['price']*q for p,q in items),delivery=request.form.get('delivery',''),method=request.form.get('method',''),note=request.form.get('note',''))
 @app.post('/confirm')
 def confirm():
  from datetime import date,datetime

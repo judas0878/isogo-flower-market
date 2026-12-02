@@ -42,7 +42,7 @@ def page(body, **kw):
 <header class="site-header"><div class="wrap">
 <a class="brand" href="{{ url_for('home') }}" style="color:inherit;width:fit-content">
 <span class="brand-mark" aria-hidden="true">花</span>
-<span>横浜磯子生花市場<small>生花卸・会員注文</small></span>
+<span><span style="white-space:nowrap">横浜磯子生花市場</span><small>生花卸・会員注文</small></span>
 </a></div></header>
 <main id="main" class="wrap" tabindex="-1">"""+body+"""</main>
 <footer class="site-footer"><div class="wrap">有限会社 横浜磯子生花市場</div></footer>

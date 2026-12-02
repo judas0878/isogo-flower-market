@@ -27,18 +27,6 @@ with db() as c:
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
  c.execute('CREATE INDEX IF NOT EXISTS orders_receipt_idx ON orders(receipt)')
-# One-time cleanup on the production data volume.
-if os.environ.get('RENDER') == 'true' and DB == '/var/data/market.db':
- with db() as c:
-  c.execute('BEGIN IMMEDIATE')
-  test_products = c.execute('SELECT id FROM products WHERE stock=0 AND name IN (?,?)',
-                            ('写真登録の動作確認用', '写真登録の動作確認用（在庫0）')).fetchall()
-  if len(test_products) == 1:
-   product_id = test_products[0]['id']
-   c.execute('DELETE FROM product_photos WHERE product_id=?', (product_id,))
-   c.execute('DELETE FROM products WHERE id=?', (product_id,))
- if test_products:
-  app.logger.warning('Photo test cleanup: matched=%s removed=%s', len(test_products), int(len(test_products) == 1))
 @app.before_request
 def guard():
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
@@ -48,7 +36,7 @@ def page(body, **kw):
  return render_template_string("""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ title|default('注文サイト') }} | 横浜磯子生花市場</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='categories') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap brand">
@@ -242,38 +230,65 @@ def encode_product_photo(upload):
 @app.get('/admin/products')
 def admin_products():
  if not session.get('admin'):abort(403)
+ query = request.args.get('q', '').strip()
+ category = request.args.get('category', '')
+ if category not in PRODUCT_CATEGORIES:
+  category = ''
  with db() as c:
-  products=c.execute('SELECT * FROM products ORDER BY id').fetchall()
+  products = c.execute('SELECT * FROM products ORDER BY id').fetchall()
+ if category:
+  products = [p for p in products if p['category'] == category]
+ if query:
+  needle = query.casefold()
+  products = [p for p in products
+              if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'spec'))]
  return page('''<a class="secondary" href="/admin">注文一覧に戻る</a>
 <h1>商品登録・変更</h1>
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
 {% macro product_form(p) %}
 <form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select><label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
 {% endmacro %}
-<details class="panel">
-  <summary style="cursor:pointer;font-weight:750">新しい商品を登録</summary>
+<details class="panel admin-product-new">
+  <summary>＋ 新しい商品を登録</summary>
   {{ product_form(none) }}
 </details>
-<h2>登録済みの商品</h2>
-<div class="product-grid" style="align-items:start">
+<h2>登録済みの商品（{{ products|length }}件）</h2>
+<form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
+  <label for="admin-product-search">商品名・産地・規格</label>
+  <input id="admin-product-search" type="search" name="q" value="{{ query }}">
+  <label for="admin-product-category">商品分類</label>
+  <select id="admin-product-category" name="category">
+    <option value="">すべて</option>
+    {% for name in categories %}<option value="{{ name }}" {% if category == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <button type="submit">絞り込む</button>
+  {% if query or category %}<a class="secondary" href="{{ url_for('admin_products') }}">絞り込み解除</a>{% endif %}
+</form>
+<div class="admin-product-list">
 {% for p in products %}
-  <section class="product">
-    {% if p.photo %}<img src="{{ p.photo }}" alt="" loading="lazy">{% endif %}
-    <div style="padding:1rem">
-      <p class="help" style="margin:0">{{ p.category or '未分類' }}</p>
-      <h3 style="margin:.25rem 0">{{ p.name }}</h3>
-      {% if p.origin or p.spec %}<p style="margin:.25rem 0">{{ [p.origin, p.spec]|select|join(' / ') }}</p>{% endif %}
-      <p><strong>販売 {{ '{:,}'.format(p.price) }}円</strong><br>在庫 {{ p.stock }}</p>
-      <details>
-        <summary style="cursor:pointer;min-height:44px;padding:.25rem 0;font-weight:750">商品を編集</summary>
-        {{ product_form(p) }}
-      </details>
+  <section class="panel admin-product" aria-labelledby="product-name-{{ p.id }}">
+    <div class="admin-product-overview">
+      {% if p.photo %}<img class="admin-product-thumb" src="{{ p.photo }}" alt="" loading="lazy">
+      {% else %}<span class="admin-product-thumb admin-product-thumb-empty">写真なし</span>{% endif %}
+      <div>
+        <span class="product-category">{{ p.category or '未分類' }}</span>
+        <h3 class="admin-product-name" id="product-name-{{ p.id }}">{{ p.name }}</h3>
+        {% if p.origin or p.spec %}<p class="admin-product-spec">{{ [p.origin, p.spec]|select|join(' / ') }}</p>{% endif %}
+      </div>
+      <dl class="admin-product-metrics">
+        <div><dt>販売単価</dt><dd>{{ '{:,}'.format(p.price) }}円</dd></div>
+        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) }}</dd></div>
+      </dl>
     </div>
+    <details class="admin-product-edit">
+      <summary>商品を編集</summary>
+      {{ product_form(p) }}
+    </details>
   </section>
 {% else %}
-  <p>登録済みの商品はありません。</p>
+  <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
 {% endfor %}
-</div>''',title='商品登録・変更',products=products)
+</div>''',title='商品登録・変更',products=products,query=query,category=category)
 
 @app.post('/product')
 def product():

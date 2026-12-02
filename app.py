@@ -2,7 +2,7 @@ import os, sqlite3, secrets, hmac, time
 from io import BytesIO
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
-from flask import Response, Flask, flash, request, session, redirect, render_template_string, abort
+from flask import Response, Flask, flash, request, session, redirect, render_template_string, abort, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 register_heif_opener(thumbnails=False)
 app=Flask(__name__)
@@ -183,11 +183,11 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">商品登録・変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
 <p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
 {% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
 <p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
-<p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+<p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)
@@ -195,7 +195,7 @@ def status():
  return redirect('/admin')
 @app.errorhandler(413)
 def photo_too_large(error):
- return page('<p>写真は20 MB以下にしてください。</p><a href="/admin">管理画面へ戻る</a>'), 413
+ return page('<p>写真は20 MB以下にしてください。</p><a href="{{back}}">戻る</a>',back=url_for('admin_products' if request.endpoint == 'product' else 'admin')), 413
 
 @app.get('/product-photo/<int:product_id>')
 def product_photo(product_id):
@@ -225,6 +225,17 @@ def encode_product_photo(upload):
    jpeg.save(output, format='JPEG', quality=85)
    return output.getvalue()
 
+@app.get('/admin/products')
+def admin_products():
+ if not session.get('admin'):abort(403)
+ with db() as c:
+  products=c.execute('SELECT * FROM products ORDER BY id').fetchall()
+ return page('''<a class="secondary" href="/admin">注文一覧に戻る</a>
+<h1>商品登録・変更</h1>
+{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
+{% for p in [none]+products %}
+{% if loop.first %}<h2>新しい商品を登録</h2>{% elif loop.index == 2 %}<h2>登録済みの商品を変更</h2>{% endif %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>{{'変更を保存' if p else '商品を登録'}}</button></form>{% endfor %}''',title='商品登録・変更',products=products)
+
 @app.post('/product')
 def product():
  if not session.get('admin'):abort(403)
@@ -240,7 +251,7 @@ def product():
   try:
    jpeg = encode_product_photo(upload)
   except (OSError, ValueError, SyntaxError, RuntimeError, Image.DecompressionBombError):
-   return page('<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="/admin">管理画面へ戻る</a>'), 400
+   return page("""<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="{{url_for('admin_products')}}">商品登録・変更へ戻る</a>"""), 400
  with db() as c:
   vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
   product_id = request.form['id']
@@ -253,7 +264,8 @@ def product():
   if jpeg is not None:
    c.execute('INSERT OR REPLACE INTO product_photos (product_id,jpeg) VALUES (?,?)', (product_id,jpeg))
    c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))
- return redirect('/admin')
+ flash('商品情報を保存しました。')
+ return redirect(url_for('admin_products'))
 @app.post('/member')
 def member():
  if not session.get('admin'):abort(403)

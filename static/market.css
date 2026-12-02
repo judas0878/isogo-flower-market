@@ -88,3 +88,8 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
 .review-line strong:first-child { grid-column: 1 / -1; }
 .order-summary { position: sticky; z-index: 1; top: 0; border: 1px solid var(--line); }
 .product input { scroll-margin-top: 8rem; }
+
+.category-filter { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .8rem; }
+.category-filter button { flex: 1 0 auto; width: auto; margin: 0; background: white; color: var(--green); }
+.category-filter button[aria-pressed="true"] { background: var(--green); color: white; }
+.product-category { display: inline-block; margin: 0 0 .55rem; padding: .08rem .55rem; border: 1px solid var(--line); border-radius: .3rem; font-size: .9rem; }

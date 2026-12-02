@@ -4,6 +4,8 @@ const form = document.getElementById("order-form");
 const products = [...form.querySelectorAll("[data-search]")];
 const quantities = [...form.querySelectorAll("[data-price]")];
 const search = document.getElementById("product-search");
+const filters = [...document.querySelectorAll("[data-filter]")];
+let activeCategory = "";
 const count = document.getElementById("search-count");
 const summary = form.querySelector(".order-summary");
 const selectedQuantity = document.getElementById("selected-quantity");
@@ -50,13 +52,23 @@ function filterProducts() {
   const keyword = normalize(search.value.trim());
   let visible = 0;
   for (const product of products) {
-    product.hidden = !normalize(product.dataset.search).includes(keyword);
+    product.hidden = (activeCategory !== "" && product.dataset.category !== activeCategory) ||
+      !normalize(product.dataset.search).includes(keyword);
     if (!product.hidden) visible += 1;
   }
   count.textContent = visible ? number.format(visible) + "件の商品" : "該当する商品はありません";
 }
 search.closest(".catalog-search").hidden = false;
 search.addEventListener("input", filterProducts);
+for (const button of filters) {
+  button.addEventListener("click", () => {
+    activeCategory = button.dataset.filter;
+    for (const filter of filters) {
+      filter.setAttribute("aria-pressed", String(filter === button));
+    }
+    filterProducts();
+  });
+}
 form.addEventListener("submit", () => {
   for (const product of products) product.hidden = false;
 });

@@ -6,6 +6,7 @@ from flask import Response, Flask, flash, request, session, redirect, render_tem
 from werkzeug.security import generate_password_hash, check_password_hash
 register_heif_opener(thumbnails=False)
 app=Flask(__name__)
+PRODUCT_CATEGORIES = ('仏花', '洋花', '枝物', '鉢')
 PHOTO_LIMIT = 20 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = PHOTO_LIMIT + 64 * 1024
 app.secret_key=os.environ.get('SECRET_KEY') or secrets.token_hex(32)
@@ -20,7 +21,8 @@ with db() as c:
   c.execute('INSERT OR IGNORE INTO members VALUES(?,?,?,1)',('1001','テスト花店',generate_password_hash('1234')))
   c.execute('INSERT OR IGNORE INTO products(id,name,cost,price,stock) VALUES(1,"白菊",90,100,500)')
 with db() as c:
- for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""'}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""'})]:
+ c.execute('BEGIN IMMEDIATE')
+ for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""'})]:
   existing={r['name'] for r in c.execute('PRAGMA table_info('+table+')')}
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
@@ -33,7 +35,7 @@ def page(body, **kw):
  return render_template_string("""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ title|default('注文サイト') }} | 横浜磯子生花市場</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='categories') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap brand">
@@ -42,7 +44,7 @@ def page(body, **kw):
 </div></header>
 <main id="main" class="wrap" tabindex="-1">"""+body+"""</main>
 <footer class="site-footer"><div class="wrap">有限会社 横浜磯子生花市場</div></footer>
-</body></html>""", csrf=session['csrf'], **kw)
+</body></html>""", csrf=session['csrf'], categories=PRODUCT_CATEGORIES, **kw)
 
 def login_form(message=None):
  return page("""<div class="login-layout">
@@ -70,12 +72,12 @@ def home():
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">ご希望の商品に本数を入力してください。</p>
-  <div class="catalog-search" hidden><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite"></p></div>
+  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite"></p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
-  <div class="product-grid">{% for p in products %}<article class="panel product" data-search="{{p.name}} {{p.origin}} {{p.spec}}">
+  <div class="product-grid">{% for p in products %}<article class="panel product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
   {% if p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" loading="lazy">{% endif %}
-  <div class="product-details"><h2>{{p.name}}</h2>
+  <div class="product-details">{% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}<h2>{{p.name}}</h2>
   {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
   <p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
   <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p>
@@ -86,7 +88,7 @@ def home():
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
-  <script src="{{ url_for('static', filename='order.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='order.js', v='categories') }}" defer></script>
   {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=c.execute('SELECT * FROM products').fetchall())
 
 @app.post('/basket')
@@ -174,7 +176,7 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}">{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+  return page('''<h3>市場管理</h3><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}">{{o.member}} / {{o.product}} {{o.qty}}本 / {{o.method}} / {{o.status}} / 納品日 {{o.delivery}} / 受付番号 {{o.batch}} / 備考 {{o.note}}{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}<h3>商品登録・変更</h3>{% for p in products+[none] %}<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}">商品名<input name="name" required value="{{p.name if p else ''}}">産地<input name="origin" value="{{p.origin if p else ''}}">規格<input name="spec" value="{{p.spec if p else ''}}"><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select>{% if p and p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" style="max-width:160px;max-height:120px;display:block">{% endif %}<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}">販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}">在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"><button>保存</button></form>{% endfor %}<h3>会員登録</h3><form method="post" action="/member"><input type="hidden" name="csrf" value="{{csrf}}">会員番号<input name="id" required>店舗名<input name="name" required>暗証番号<input name="pin" pattern="[0-9]{4}" required><button>登録</button></form>''',orders=c.execute('SELECT * FROM orders ORDER BY id DESC').fetchall(),products=c.execute('SELECT * FROM products').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)
@@ -218,6 +220,9 @@ def product():
  try:nums=[int(request.form[k]) for k in ('cost','price','stock')]
  except ValueError:abort(400)
  if min(nums)<0 or not request.form['name'].strip():abort(400)
+ category = request.form.get('category')
+ if category not in (None, '', *PRODUCT_CATEGORIES):
+  abort(400)
  upload = request.files.get('photo_file')
  jpeg = None
  if upload and upload.filename:
@@ -229,11 +234,11 @@ def product():
   vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
   product_id = request.form['id']
   if product_id:
-   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=? WHERE id=?', (*vals, product_id))
+   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=?,category=COALESCE(?,category) WHERE id=?', (*vals, category, product_id))
    if not updated.rowcount:
     abort(404)
   else:
-   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec) VALUES(?,?,?,?,?,?)', vals).lastrowid
+   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec,category) VALUES(?,?,?,?,?,?,?)', (*vals, category or '')).lastrowid
   if jpeg is not None:
    c.execute('INSERT OR REPLACE INTO product_photos (product_id,jpeg) VALUES (?,?)', (product_id,jpeg))
    c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))

@@ -39,10 +39,11 @@ def page(body, **kw):
 <link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
-<header class="site-header"><div class="wrap brand">
+<header class="site-header"><div class="wrap">
+<a class="brand" href="{{ url_for('home') }}" style="color:inherit;width:fit-content">
 <span class="brand-mark" aria-hidden="true">花</span>
 <span>横浜磯子生花市場<small>生花卸・会員注文</small></span>
-</div></header>
+</a></div></header>
 <main id="main" class="wrap" tabindex="-1">"""+body+"""</main>
 <footer class="site-footer"><div class="wrap">有限会社 横浜磯子生花市場</div></footer>
 </body></html>""", csrf=session['csrf'], categories=PRODUCT_CATEGORIES, **kw)

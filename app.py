@@ -39,13 +39,13 @@ def page(body, **kw):
 <meta name="theme-color" content="#143c29">
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
-<link rel="apple-touch-icon" href="{{ url_for('static', filename='app-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='market-footer') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='yif-logo') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
 <a class="brand" href="{{ url_for('home') }}" style="color:inherit;width:fit-content">
-<span class="brand-mark" aria-hidden="true">花</span>
+<img class="brand-mark" src="{{ url_for('static', filename='yif-icon-128.png') }}" alt="" width="44" height="44">
 <span><span style="white-space:nowrap">横浜磯子生花市場</span><small>生花卸・会員注文</small></span>
 </a></div></header>
 <main id="main" class="wrap" tabindex="-1">"""+body+"""</main>

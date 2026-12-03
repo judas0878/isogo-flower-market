@@ -48,7 +48,14 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
 .price span { font-size: .95rem; }
 .delivery { margin-top: 1.2rem; }
 .error { background: #fff0e8; color: #741f14; border-left: .25rem solid #a63827; padding: .6rem .8rem; }
-.site-footer { border-top: 1px solid var(--line); padding-block: 1rem; font-size: .9rem; }
+.site-footer { background: var(--deep); color: #fff; border-top: 4px solid #d9c287; padding-block: 1.5rem 1rem; }
+.footer-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.25rem; padding-bottom: 1rem; }
+.footer-company { margin: 0; font-size: clamp(1rem, 4vw, 1.25rem); font-weight: 750; }
+.footer-company span { white-space: nowrap; }
+.footer-description { margin: .2rem 0 0; color: #f8ecc3; font-size: .9rem; }
+.footer-home { display: inline-flex; align-items: center; min-height: 44px; padding: .25rem .65rem; border: 1px solid #e5d7a8; border-radius: .4rem; color: #fff; font-size: .95rem; }
+.footer-home:focus-visible { outline-color: #f8ecc3; }
+.footer-copyright { margin: 0; border-top: 1px solid #67816f; padding-top: .75rem; font-size: .8rem; }
 @media (min-width: 760px) {
   .login-layout { grid-template-columns: 1fr 1fr; gap: 2rem; }
 }

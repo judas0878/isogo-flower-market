@@ -56,12 +56,35 @@ def page(body, **kw):
     <p class="footer-company">有限会社 <span>横浜磯子生花市場</span></p>
     <p class="footer-description">生花卸・会員注文サイト</p>
    </div>
+   <a class="footer-home" href="{{ url_for('contact') }}">お問い合わせ</a>
    <a class="footer-home" href="{{ url_for('home') }}">ホームへ戻る</a>
   </div>
   <p class="footer-copyright"><small>© 有限会社 横浜磯子生花市場</small></p>
  </div>
 </footer>
 </body></html>""", csrf=session['csrf'], categories=PRODUCT_CATEGORIES, **kw)
+
+@app.get('/contact')
+def contact():
+ return page("""<h1>お問い合わせ</h1>
+<p>お取引やご注文に関するお問い合わせを受け付けています。</p>
+<form class="panel" method="post" action="https://formsubmit.co/judas.inc.ceo@gmail.com">
+ <input type="hidden" name="_subject" value="横浜磯子生花市場｜サイトからのお問い合わせ">
+ <input type="hidden" name="_next" value="{{ url_for('contact_sent', _external=True, _scheme='https') }}">
+ <label for="contact-name">お名前・店舗名</label>
+ <input id="contact-name" name="name" autocomplete="name" maxlength="100" required>
+ <label for="contact-email">返信先メールアドレス</label>
+ <input id="contact-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+ <label for="contact-message">お問い合わせ内容</label>
+ <textarea id="contact-message" name="message" rows="7" maxlength="3000" required></textarea>
+ <button type="submit">送信する</button>
+</form>""", title='お問い合わせ')
+
+@app.get('/contact/sent')
+def contact_sent():
+ return page("""<h1>お問い合わせを受け付けました</h1>
+<p>内容を確認し、必要に応じてご入力のメールアドレスへご連絡します。</p>
+<a class="secondary" href="{{ url_for('home') }}">ホームへ戻る</a>""", title='お問い合わせ受付')
 
 def login_form(message=None):
  return page("""<div class="login-layout">

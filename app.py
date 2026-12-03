@@ -36,6 +36,10 @@ def page(body, **kw):
  return render_template_string("""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ title|default('注文サイト') }} | 横浜磯子生花市場</title>
+<meta name="theme-color" content="#143c29">
+<meta name="apple-mobile-web-app-title" content="磯子生花市場">
+<link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='app-icon-180.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='market-footer') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>

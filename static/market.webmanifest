@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "横浜磯子生花市場｜会員注文",
+  "short_name": "磯子生花市場",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#143c29",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

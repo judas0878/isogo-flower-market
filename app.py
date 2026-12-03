@@ -36,7 +36,7 @@ def page(body, **kw):
  return render_template_string("""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{ title|default('注文サイト') }} | 横浜磯子生花市場</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='market-footer') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -45,7 +45,18 @@ def page(body, **kw):
 <span><span style="white-space:nowrap">横浜磯子生花市場</span><small>生花卸・会員注文</small></span>
 </a></div></header>
 <main id="main" class="wrap" tabindex="-1">"""+body+"""</main>
-<footer class="site-footer"><div class="wrap">有限会社 横浜磯子生花市場</div></footer>
+<footer class="site-footer">
+ <div class="wrap">
+  <div class="footer-main">
+   <div>
+    <p class="footer-company">有限会社 <span>横浜磯子生花市場</span></p>
+    <p class="footer-description">生花卸・会員注文サイト</p>
+   </div>
+   <a class="footer-home" href="{{ url_for('home') }}">ホームへ戻る</a>
+  </div>
+  <p class="footer-copyright"><small>© 有限会社 横浜磯子生花市場</small></p>
+ </div>
+</footer>
 </body></html>""", csrf=session['csrf'], categories=PRODUCT_CATEGORIES, **kw)
 
 def login_form(message=None):

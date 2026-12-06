@@ -40,7 +40,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products-list') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='order-product-rows') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -117,14 +117,15 @@ def home():
   <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite"></p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
-  <div class="product-grid">{% for p in products %}<article class="panel product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
-  {% if p.photo %}<img src="{{p.photo}}" alt="{{p.name}}" loading="lazy">{% endif %}
-  <div class="product-details">{% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}<h2>{{p.name}}</h2>
+  <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
+  {% if p.photo %}<img src="{{p.photo}}" alt="" loading="lazy">{% else %}<span class="catalog-photo-empty">写真なし</span>{% endif %}
+  <div class="product-details"><h2>{{p.name}}</h2>
+  {% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}
   {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
-  <p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
-  <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p>
-  {% if p.stock %}<label for="quantity-{{p.id}}">注文する本数</label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div>{% endif %}
-  </div></article>{% endfor %}</div>
+  <div class="catalog-product-price"><p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
+  <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p></div></div>
+  {% if p.stock %}<div class="catalog-product-quantity"><label for="quantity-{{p.id}}">注文する本数</label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div></div>{% endif %}
+  </li>{% endfor %}</ul>
   <div class="panel delivery" id="delivery-details"><h2>納品日と受け取り方法</h2>
   <label for="delivery">希望納品日（月・水・金）</label><input id="delivery" type="date" name="delivery" required>
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>

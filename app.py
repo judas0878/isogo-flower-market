@@ -40,7 +40,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products-v2') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products-list') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -303,9 +303,10 @@ def admin_products():
   <button type="submit">絞り込む</button>
   {% if query or category %}<a class="secondary" href="{{ url_for('admin_products') }}">絞り込み解除</a>{% endif %}
 </form>
-<div class="admin-product-list">
+{% if products %}
+<ul class="admin-product-list" role="list" aria-label="登録済みの商品">
 {% for p in products %}
-  <section class="panel admin-product" aria-labelledby="product-name-{{ p.id }}">
+  <li class="admin-product">
     <div class="admin-product-overview">
       {% if p.photo %}<img class="admin-product-thumb" src="{{ p.photo }}" alt="" loading="lazy">
       {% else %}<span class="admin-product-thumb admin-product-thumb-empty">写真なし</span>{% endif %}
@@ -324,11 +325,12 @@ def admin_products():
       <summary aria-label="{{ p.name }}を編集">編集する</summary>
       {{ product_form(p) }}
     </details>
-  </section>
+  </li>
+{% endfor %}
+</ul>
 {% else %}
   <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
-{% endfor %}
-</div>''',title='商品登録・変更',products=products,query=query,category=category)
+{% endif %}''',title='商品登録・変更',products=products,query=query,category=category)
 
 @app.post('/product')
 def product():

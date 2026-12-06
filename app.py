@@ -40,7 +40,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='order-product-rows') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='clear-product-list') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -113,8 +113,8 @@ def home():
   <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
-  <p class="lead">ご希望の商品に本数を入力してください。</p>
-  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite"></p></div>
+  <p class="lead">注文する商品は「＋」で本数を追加できます。</p>
+  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
   <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
@@ -122,16 +122,16 @@ def home():
   <div class="product-details"><h2>{{p.name}}</h2>
   {% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}
   {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
-  <div class="catalog-product-price"><p class="price">{{'{:,}'.format(p.price)}}円 <span>／1本</span></p>
+  <div class="catalog-product-price"><p class="price"><span>1本</span> {{'{:,}'.format(p.price)}}円</p>
   <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p></div></div>
-  {% if p.stock %}<div class="catalog-product-quantity"><label for="quantity-{{p.id}}">注文する本数</label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div></div>{% endif %}
+  {% if p.stock %}<div class="catalog-product-quantity"><label for="quantity-{{p.id}}">注文数（本）<span class="visually-hidden"> {{p.name}}</span></label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div></div>{% endif %}
   </li>{% endfor %}</ul>
   <div class="panel delivery" id="delivery-details"><h2>納品日と受け取り方法</h2>
   <label for="delivery">希望納品日（月・水・金）</label><input id="delivery" type="date" name="delivery" required>
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
-  <script src="{{ url_for('static', filename='order.js', v='categories') }}" defer></script>
+  <script src="{{ url_for('static', filename='order.js', v='selected-rows') }}" defer></script>
   {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=c.execute('SELECT * FROM products').fetchall())
 
 @app.post('/basket')
@@ -292,7 +292,7 @@ def admin_products():
   <summary>＋ 新しい商品を登録</summary>
   {{ product_form(none) }}
 </details>
-<h2>登録済みの商品（{{ products|length }}件）</h2>
+<h2>登録済みの商品</h2>
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
   <div><label for="admin-product-search">商品を探す</label>
   <input id="admin-product-search" type="search" name="q" placeholder="商品名・産地・規格" value="{{ query }}"></div>
@@ -304,6 +304,7 @@ def admin_products():
   <button type="submit">絞り込む</button>
   {% if query or category %}<a class="secondary" href="{{ url_for('admin_products') }}">絞り込み解除</a>{% endif %}
 </form>
+<p class="admin-product-count">{{ products|length }}件を表示 · 新規登録順</p>
 {% if products %}
 <ul class="admin-product-list" role="list" aria-label="登録済みの商品">
 {% for p in products %}

@@ -18,6 +18,7 @@ function updateSummary() {
   let total = 0;
   for (const input of quantities) {
     const quantity = input.validity.valid ? Number(input.value) : 0;
+    input.closest("[data-search]").classList.toggle("product-selected", quantity > 0);
     if (quantity > 0) {
       items += 1;
       stems += quantity;

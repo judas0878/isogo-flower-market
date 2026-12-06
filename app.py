@@ -40,7 +40,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='yif-logo') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='admin-products-v2') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -274,7 +274,7 @@ def admin_products():
  if category not in PRODUCT_CATEGORIES:
   category = ''
  with db() as c:
-  products = c.execute('SELECT * FROM products ORDER BY id').fetchall()
+  products = c.execute('SELECT * FROM products ORDER BY id DESC').fetchall()
  if category:
   products = [p for p in products if p['category'] == category]
  if query:
@@ -293,13 +293,13 @@ def admin_products():
 </details>
 <h2>登録済みの商品（{{ products|length }}件）</h2>
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
-  <label for="admin-product-search">商品名・産地・規格</label>
-  <input id="admin-product-search" type="search" name="q" value="{{ query }}">
-  <label for="admin-product-category">商品分類</label>
+  <div><label for="admin-product-search">商品を探す</label>
+  <input id="admin-product-search" type="search" name="q" placeholder="商品名・産地・規格" value="{{ query }}"></div>
+  <div><label for="admin-product-category">商品分類</label>
   <select id="admin-product-category" name="category">
     <option value="">すべて</option>
     {% for name in categories %}<option value="{{ name }}" {% if category == name %}selected{% endif %}>{{ name }}</option>{% endfor %}
-  </select>
+  </select></div>
   <button type="submit">絞り込む</button>
   {% if query or category %}<a class="secondary" href="{{ url_for('admin_products') }}">絞り込み解除</a>{% endif %}
 </form>
@@ -310,17 +310,18 @@ def admin_products():
       {% if p.photo %}<img class="admin-product-thumb" src="{{ p.photo }}" alt="" loading="lazy">
       {% else %}<span class="admin-product-thumb admin-product-thumb-empty">写真なし</span>{% endif %}
       <div>
-        <span class="product-category">{{ p.category or '未分類' }}</span>
         <h3 class="admin-product-name" id="product-name-{{ p.id }}">{{ p.name }}</h3>
-        {% if p.origin or p.spec %}<p class="admin-product-spec">{{ [p.origin, p.spec]|select|join(' / ') }}</p>{% endif %}
+        <span class="product-category">{{ p.category or '未分類' }}</span>
+        {% if p.origin %}<p class="admin-product-spec">産地 {{ p.origin }}</p>{% endif %}
+        {% if p.spec %}<p class="admin-product-spec">規格 {{ p.spec }}</p>{% endif %}
       </div>
       <dl class="admin-product-metrics">
         <div><dt>販売単価</dt><dd>{{ '{:,}'.format(p.price) }}円</dd></div>
-        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) }}</dd></div>
+        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) if p.stock else '在庫なし' }}</dd></div>
       </dl>
     </div>
     <details class="admin-product-edit">
-      <summary>商品を編集</summary>
+      <summary aria-label="{{ p.name }}を編集">編集する</summary>
       {{ product_form(p) }}
     </details>
   </section>

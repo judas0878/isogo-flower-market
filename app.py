@@ -48,7 +48,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='order-customers') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='orders-by-customer') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -263,7 +263,10 @@ def admin():
    orders = [order for order in orders
              if needle in (order['customer_name'] or '').casefold()
              or needle in (order['member'] or '').casefold()]
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文一覧</h2>
+  orders_by_customer = {}
+  for order in orders:
+   orders_by_customer.setdefault(order['member'] or None, []).append(order)
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文者別の注文一覧</h2>
 <form class="order-customer-search" method="get" action="{{ url_for('admin') }}">
  <div>
   <label for="customer-search">注文者を探す</label>
@@ -272,21 +275,24 @@ def admin():
  <button>検索</button>
  {% if query %}<a href="{{ url_for('admin') }}">絞り込み解除</a>{% endif %}
 </form>
-{% for o in orders %}
-<form class="admin-order" method="post" action="{{ url_for('status') }}">
- <input type="hidden" name="csrf" value="{{ csrf }}">
- <input type="hidden" name="id" value="{{ o.id }}">
- <input type="hidden" name="customer" value="{{ query }}">
- <div class="admin-order-heading">
-  <div>
-   <p class="admin-order-label">注文者</p>
-   <h3>{{ o.customer_name or ('会員番号 ' ~ o.member if o.member else '注文者不明') }}</h3>
-   {% if o.customer_name and o.member %}<p class="admin-order-label">会員番号 {{ o.member }}</p>{% endif %}
-  </div>
+{% for member, customer_orders in orders_by_customer.items() %}
+{% set customer_name = customer_orders[0].customer_name %}
+<details class="admin-order-group" open>
+ <summary>
+  <span class="admin-order-customer">{{ customer_name or ('会員番号 ' ~ member if member else '注文者不明') }}</span>
+  {% if customer_name and member %}<span class="admin-order-label">会員番号 {{ member }}</span>{% endif %}
+  <span class="admin-order-label">商品明細 {{ customer_orders|length }}件</span>
+ </summary>
+ {% for o in customer_orders %}
+ <form class="admin-order" method="post" action="{{ url_for('status') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="id" value="{{ o.id }}">
+  <input type="hidden" name="customer" value="{{ query }}">
+  <div class="admin-order-heading">
+   <strong>{{ o.product }} × {{ o.qty }}本</strong>
   {% set status_class = {'未確認': ' pending', '受付済': ' accepted'}.get(o.status, '') %}
   <span class="admin-order-status{{ status_class }}">{{ o.status }}</span>
  </div>
- <p class="admin-order-product"><strong>{{ o.product }} × {{ o.qty }}本</strong></p>
  <dl class="admin-order-details">
   <div><dt>納品日</dt><dd>{{ o.delivery or '—' }}</dd></div>
   <div><dt>受け取り</dt><dd>{{ o.method or '—' }}</dd></div>
@@ -294,10 +300,12 @@ def admin():
   {% if o.note %}<div><dt>備考</dt><dd>{{ o.note }}</dd></div>{% endif %}
  </dl>
  {% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}
-</form>
+ </form>
+ {% endfor %}
+</details>
 {% else %}
 <p class="panel">{{ '該当する注文がありません。' if query else 'まだ注文がありません。' }}</p>
-{% endfor %}''',orders=orders,query=query,sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+{% endfor %}''',orders_by_customer=orders_by_customer,query=query,sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.get('/admin/sales/daily')
 def admin_daily_sales():
  if not session.get('admin'):

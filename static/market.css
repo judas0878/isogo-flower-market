@@ -215,18 +215,36 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
 .order-customer-search label { margin: 0; }
 .order-customer-search input, .order-customer-search button { margin: 0; }
 .order-customer-search button { width: auto; }
-.admin-order { padding: 0; }
+.admin-order-group {
+  margin-block: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: white;
+}
+.admin-order-group summary {
+  cursor: pointer;
+  padding: .6rem .85rem;
+  border-radius: .55rem;
+  background: #e8efe2;
+}
+.admin-order-customer { font-size: 1.25rem; font-weight: 750; }
+.admin-order-group summary .admin-order-label { display: inline-block; margin-left: .6rem; }
+.admin-order {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.admin-order + .admin-order { border-top: 1px solid var(--line); }
+.admin-order:last-child { border-radius: 0 0 .65rem .65rem; }
 .admin-order-heading {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: start;
   gap: .4rem .65rem;
-  padding: .65rem .85rem;
-  background: #e8efe2;
-  border-radius: .6rem .6rem 0 0;
+  padding: .65rem .85rem .3rem;
 }
-.admin-order-heading h3 { margin: .1rem 0; font-size: 1.35rem; }
 .admin-order-label { margin: 0; font-size: .8rem; }
 .admin-order-status {
   padding: .1rem .55rem;
@@ -240,12 +258,12 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
 }
 .admin-order-status.pending { background: #fde8e7; color: #862419; }
 .admin-order-status.accepted { background: #e2f2e6; color: #185333; }
-.admin-order-product { margin: .65rem .85rem .3rem; }
 .admin-order-details {
   display: flex;
   flex-wrap: wrap;
   gap: .35rem 1rem;
-  margin: 0 .85rem .65rem;
+  margin: 0 .85rem;
+  padding-bottom: .65rem;
 }
 .admin-order-details dt { font-size: .8rem; }
 .admin-order-details dd { margin: 0; }

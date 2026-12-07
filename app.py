@@ -48,7 +48,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='registered-products-page') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='daily-sales') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -254,11 +254,42 @@ def admin():
  <button>管理画面を開く</button>
 </form>""", title='管理者ログイン')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
 <p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
 {% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
 <p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
 <p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+@app.get('/admin/sales/daily')
+def admin_daily_sales():
+ if not session.get('admin'):
+  return redirect(url_for('admin'))
+ with db() as c:
+  days = c.execute("""SELECT date(created, '+9 hours') AS day,
+                            sum(qty * price) AS sales,
+                            sum(qty * (price - cost)) AS gross
+                     FROM orders
+                     GROUP BY day
+                     ORDER BY day DESC""").fetchall()
+ return page('''<p><a href="{{ url_for('admin') }}">管理画面へ戻る</a></p>
+<h1>日別の受注額・粗利</h1>
+<p>注文を受け付けた日（日本時間）で集計</p>
+{% if days %}
+<table class="daily-sales">
+ <thead><tr><th scope="col">受付日</th><th scope="col">受注額</th><th scope="col">商品粗利</th></tr></thead>
+ <tbody>
+ {% for row in days %}
+  <tr>
+   <th scope="row">{{ row.day or '日付不明' }}</th>
+   <td>{{ '{:,}'.format(row.sales) if row.sales is not none else '—' }}</td>
+   <td>{{ '{:,}'.format(row.gross) if row.gross is not none else '—' }}</td>
+  </tr>
+ {% endfor %}
+ </tbody>
+</table>
+<p class="help">金額の単位は円です。</p>
+{% else %}<p class="panel">まだ受注がありません。</p>{% endif %}''',
+             title='日別の受注額・粗利', days=days)
+
 def admin_password_form(error=None):
  return page("""<p><a href="{{ url_for('admin') }}">管理画面へ戻る</a></p>
 <h1>管理パスワード変更</h1>

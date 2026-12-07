@@ -185,3 +185,22 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
 }
 
 #contact-message { resize: vertical; }
+
+.daily-sales {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  font-variant-numeric: tabular-nums;
+}
+.daily-sales th, .daily-sales td {
+  padding: .55rem clamp(.3rem, 2vw, .8rem);
+  border: 1px solid var(--line);
+  text-align: right;
+}
+.daily-sales th:first-child { text-align: left; }
+.daily-sales thead { background: var(--deep); color: white; }
+.daily-sales tbody tr:nth-child(even) { background: #f6f8f4; }
+.daily-sales tbody th { font-weight: 600; }
+@media (max-width: 520px) {
+  .daily-sales { font-size: .8rem; }
+}

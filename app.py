@@ -40,7 +40,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='clear-product-list') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='registered-products-page') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -225,7 +225,7 @@ def admin():
   return redirect('/admin')
  if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">商品登録・変更</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
 <p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
 {% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
 <p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
@@ -282,17 +282,12 @@ def admin_products():
   needle = query.casefold()
   products = [p for p in products
               if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'spec'))]
- return page('''<a class="secondary" href="/admin">注文一覧に戻る</a>
-<h1>商品登録・変更</h1>
+ return page('''<nav class="account" aria-label="商品管理">
+  <a href="{{ url_for('admin') }}">管理画面へ戻る</a>
+  <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
+</nav>
+<h1>登録済み商品一覧</h1>
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
-{% macro product_form(p) %}
-<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select><label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
-{% endmacro %}
-<details class="panel admin-product-new">
-  <summary>＋ 新しい商品を登録</summary>
-  {{ product_form(none) }}
-</details>
-<h2>登録済みの商品</h2>
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
   <div><label for="admin-product-search">商品を探す</label>
   <input id="admin-product-search" type="search" name="q" placeholder="商品名・産地・規格" value="{{ query }}"></div>
@@ -314,25 +309,38 @@ def admin_products():
       {% else %}<span class="admin-product-thumb admin-product-thumb-empty">写真なし</span>{% endif %}
       <div>
         <h3 class="admin-product-name" id="product-name-{{ p.id }}">{{ p.name }}</h3>
-        <span class="product-category">{{ p.category or '未分類' }}</span>
-        {% if p.origin %}<p class="admin-product-spec">産地 {{ p.origin }}</p>{% endif %}
-        {% if p.spec %}<p class="admin-product-spec">規格 {{ p.spec }}</p>{% endif %}
+        <p class="admin-product-spec">{{ p.category or '未分類' }}{% if p.origin %} · {{ p.origin }}{% endif %}{% if p.spec %} · {{ p.spec }}{% endif %}</p>
       </div>
       <dl class="admin-product-metrics">
         <div><dt>販売単価</dt><dd>{{ '{:,}'.format(p.price) }}円</dd></div>
-        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) if p.stock else '在庫なし' }}</dd></div>
+        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) ~ '本' if p.stock else '在庫なし' }}</dd></div>
       </dl>
+      <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
+         aria-label="{{ p.name }}を編集">編集</a>
     </div>
-    <details class="admin-product-edit">
-      <summary aria-label="{{ p.name }}を編集">編集する</summary>
-      {{ product_form(p) }}
-    </details>
   </li>
 {% endfor %}
 </ul>
 {% else %}
   <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
-{% endif %}''',title='商品登録・変更',products=products,query=query,category=category)
+{% endif %}''',title='登録済み商品一覧',products=products,query=query,category=category)
+
+@app.get('/admin/products/new')
+@app.get('/admin/products/<int:product_id>/edit')
+def admin_product_form(product_id=None):
+ if not session.get('admin'):abort(403)
+ p = None
+ if product_id is not None:
+  with db() as c:
+   p = c.execute('SELECT * FROM products WHERE id=?', (product_id,)).fetchone()
+  if p is None:
+   abort(404)
+ title = '商品を編集' if p else '新しい商品を登録'
+ return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
+<h1>{{ title }}</h1>
+{% if p %}<p>{{ p.name }}</p>{% endif %}
+<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select><label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
+''', p=p, title=title)
 
 @app.post('/product')
 def product():
@@ -349,7 +357,7 @@ def product():
   try:
    jpeg = encode_product_photo(upload)
   except (OSError, ValueError, SyntaxError, RuntimeError, Image.DecompressionBombError):
-   return page("""<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="{{url_for('admin_products')}}">商品登録・変更へ戻る</a>"""), 400
+   return page("""<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="{{url_for('admin_products')}}">登録済み商品一覧へ戻る</a>"""), 400
  with db() as c:
   vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
   product_id = request.form['id']

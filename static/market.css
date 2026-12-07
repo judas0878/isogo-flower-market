@@ -235,8 +235,22 @@ button { width: 100%; border: 2px solid var(--green); background: var(--green); 
   border: 0;
   border-radius: 0;
 }
-.admin-order + .admin-order { border-top: 1px solid var(--line); }
-.admin-order:last-child { border-radius: 0 0 .65rem .65rem; }
+.admin-order-receipt {
+  margin: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  overflow: clip;
+}
+.admin-receipt-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+  padding: .55rem .85rem;
+  background: #f6f8f4;
+}
+.admin-order-receipt > .admin-order-details { padding-top: .35rem; }
+.admin-order-receipt > .admin-order { border-top: 1px solid var(--line); }
 .admin-order-heading {
   display: flex;
   flex-wrap: wrap;

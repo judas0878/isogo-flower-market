@@ -48,7 +48,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='daily-sales') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='order-customers') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -253,12 +253,51 @@ def admin():
  <input id="admin-password" type="password" name="password" autocomplete="current-password" required>
  <button>管理画面を開く</button>
 </form>""", title='管理者ログイン')
+ query = request.args.get('customer', '').strip()
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
-<p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
-{% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
-<p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
-<p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+  orders = c.execute("""SELECT o.*, m.name AS customer_name
+                        FROM orders o LEFT JOIN members m ON m.id=o.member
+                        ORDER BY o.id DESC""").fetchall()
+  if query:
+   needle = query.casefold()
+   orders = [order for order in orders
+             if needle in (order['customer_name'] or '').casefold()
+             or needle in (order['member'] or '').casefold()]
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文一覧</h2>
+<form class="order-customer-search" method="get" action="{{ url_for('admin') }}">
+ <div>
+  <label for="customer-search">注文者を探す</label>
+  <input id="customer-search" type="search" name="customer" value="{{ query }}" placeholder="店舗名・会員番号">
+ </div>
+ <button>検索</button>
+ {% if query %}<a href="{{ url_for('admin') }}">絞り込み解除</a>{% endif %}
+</form>
+{% for o in orders %}
+<form class="admin-order" method="post" action="{{ url_for('status') }}">
+ <input type="hidden" name="csrf" value="{{ csrf }}">
+ <input type="hidden" name="id" value="{{ o.id }}">
+ <input type="hidden" name="customer" value="{{ query }}">
+ <div class="admin-order-heading">
+  <div>
+   <p class="admin-order-label">注文者</p>
+   <h3>{{ o.customer_name or ('会員番号 ' ~ o.member if o.member else '注文者不明') }}</h3>
+   {% if o.customer_name and o.member %}<p class="admin-order-label">会員番号 {{ o.member }}</p>{% endif %}
+  </div>
+  {% set status_class = {'未確認': ' pending', '受付済': ' accepted'}.get(o.status, '') %}
+  <span class="admin-order-status{{ status_class }}">{{ o.status }}</span>
+ </div>
+ <p class="admin-order-product"><strong>{{ o.product }} × {{ o.qty }}本</strong></p>
+ <dl class="admin-order-details">
+  <div><dt>納品日</dt><dd>{{ o.delivery or '—' }}</dd></div>
+  <div><dt>受け取り</dt><dd>{{ o.method or '—' }}</dd></div>
+  <div><dt>受付番号</dt><dd>{{ o.receipt or o.batch or '—' }}</dd></div>
+  {% if o.note %}<div><dt>備考</dt><dd>{{ o.note }}</dd></div>{% endif %}
+ </dl>
+ {% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}
+</form>
+{% else %}
+<p class="panel">{{ '該当する注文がありません。' if query else 'まだ注文がありません。' }}</p>
+{% endfor %}''',orders=orders,query=query,sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.get('/admin/sales/daily')
 def admin_daily_sales():
  if not session.get('admin'):
@@ -344,7 +383,8 @@ def change_admin_password():
 def status():
  if not session.get('admin'):abort(403)
  with db() as c:c.execute("UPDATE orders SET status=CASE status WHEN '未確認' THEN '受付済' WHEN '受付済' THEN '仕分け済' ELSE '完了' END WHERE id=?",(request.form['id'],))
- return redirect('/admin')
+ query = request.form.get('customer', '').strip()
+ return redirect(url_for('admin', customer=query) if query else url_for('admin'))
 @app.errorhandler(413)
 def photo_too_large(error):
  return page('<p>写真は20 MB以下にしてください。</p><a href="{{back}}">戻る</a>',back=url_for('admin_products' if request.endpoint == 'product' else 'admin')), 413

@@ -16,6 +16,9 @@ def db():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; return c
 with db() as c:
  c.executescript('CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY,name TEXT,pin TEXT,active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,cost INTEGER,price INTEGER,stock INTEGER); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,member TEXT,product TEXT,qty INTEGER,price INTEGER,cost INTEGER,method TEXT,status TEXT DEFAULT "未確認",created TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,n INTEGER,t REAL);')
+ c.execute("""CREATE TABLE IF NOT EXISTS admin_credentials (
+   id INTEGER PRIMARY KEY CHECK (id=1), password_hash TEXT NOT NULL, version INTEGER NOT NULL
+ )""")
  c.execute('CREATE TABLE IF NOT EXISTS product_photos (product_id INTEGER PRIMARY KEY, jpeg BLOB NOT NULL)')
  if os.environ.get('DEMO')=='1' and os.environ.get('RENDER')!='true':
   c.execute('INSERT OR IGNORE INTO members VALUES(?,?,?,1)',('1001','テスト花店',generate_password_hash('1234')))
@@ -29,6 +32,11 @@ with db() as c:
  c.execute('CREATE INDEX IF NOT EXISTS orders_receipt_idx ON orders(receipt)')
 @app.before_request
 def guard():
+ if session.get('admin'):
+  with db() as c:
+   credentials = admin_credentials(c)
+  if session.get('admin_version', 0) != (credentials['version'] if credentials else 0):
+   session.clear()
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
  if request.method=='POST' and not hmac.compare_digest(session['csrf'],request.form.get('csrf','')): abort(403)
 def token(): return '<input type="hidden" name="csrf" value="'+session['csrf']+'">'
@@ -213,23 +221,94 @@ def history():
  with db() as c:
   if not c.execute('SELECT 1 FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone():abort(403)
   return page('<h1>注文履歴</h1>{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}<a class="secondary" href="/">商品一覧に戻る</a>{% for o in orders %}<section>{{o.product}} × {{o.qty}}本<br>{{o.price*o.qty}}円 / {{o.status}}<br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}</section>{% else %}<p class="panel">まだ注文はありません。</p>{% endfor %}',title='注文履歴',orders=c.execute('SELECT * FROM orders WHERE member=? ORDER BY id DESC',(session['member'],)).fetchall())
+def admin_credentials(c):
+ return c.execute('SELECT password_hash, version FROM admin_credentials WHERE id=1').fetchone()
+
+def admin_password_matches(password, credentials):
+ if credentials:
+  return check_password_hash(credentials['password_hash'], password)
+ initial = os.environ.get('ADMIN_PASSWORD')
+ return bool(initial and hmac.compare_digest(initial.encode(), password.encode()))
+
 @app.route('/admin',methods=['GET','POST'])
 def admin():
  if request.method=='POST':
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    if limited(c,'admin'):return '15分後に再試行してください',429
-   pw=os.environ.get('ADMIN_PASSWORD')
-   if not pw or not hmac.compare_digest(pw.encode(),request.form.get('password','').encode()):return 'ログイン情報を確認してください',403
-   c.execute('DELETE FROM attempts WHERE key="admin"');session.clear();session['admin']=True
-  return redirect('/admin')
- if not session.get('admin'):return page('<form method="post"><input type="hidden" name="csrf" value="{{csrf}}">管理者パスワード<input type="password" name="password" required><button>管理画面を開く</button></form>')
+   credentials = admin_credentials(c)
+   if not admin_password_matches(request.form.get('password', ''), credentials):
+    return 'ログイン情報を確認してください', 403
+   c.execute('DELETE FROM attempts WHERE key="admin"')
+   version = credentials['version'] if credentials else 0
+  session.clear()
+  session.update(admin=True, admin_version=version)
+  return redirect(url_for('admin'))
+ if not session.get('admin'):
+  return page("""<h1>管理者ログイン</h1>
+{% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+<form method="post">
+ <input type="hidden" name="csrf" value="{{ csrf }}">
+ <label for="admin-password">管理パスワード</label>
+ <input id="admin-password" type="password" name="password" autocomplete="current-password" required>
+ <button>管理画面を開く</button>
+</form>""", title='管理者ログイン')
  with db() as c:
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
+  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section>受注額 {{sales}}円 / 商品粗利益 {{gross}}円</section><h3>注文一覧</h3>{% for o in orders %}<form method="post" action="/status"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{o.id}}"><h4 style="font-size:1.3rem;margin:0">注文者：{{o.customer_name or o.member or '不明'}}</h4>
 <p class="help" style="margin:0">会員番号 {{o.member or '—'}}</p>
 {% set status_color = {'未確認': ('#fde8e7', '#862419'), '受付済': ('#e2f2e6', '#185333')}.get(o.status, ('#eef1f4', '#344355')) %}
 <p style="display:inline-block;margin:.65rem 0 0;padding:.15rem .65rem;border:1px solid currentColor;border-radius:.4rem;background:{{status_color[0]}};color:{{status_color[1]}};font-weight:750">{{o.status}}</p>
 <p><strong>{{o.product}} × {{o.qty}}本</strong><br>納品日 {{o.delivery}} / {{o.method}}<br>受付番号 {{o.receipt or o.batch}}{% if o.note %}<br>備考 {{o.note}}{% endif %}</p>{% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}</form>{% endfor %}''',orders=c.execute('SELECT o.*, m.name AS customer_name FROM orders o LEFT JOIN members m ON m.id=o.member ORDER BY o.id DESC').fetchall(),sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+def admin_password_form(error=None):
+ return page("""<p><a href="{{ url_for('admin') }}">管理画面へ戻る</a></p>
+<h1>管理パスワード変更</h1>
+<p>変更後は、新しいパスワードでログインしてください。</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+ <input type="hidden" name="csrf" value="{{ csrf }}">
+ <label for="current-password">現在のパスワード</label>
+ <input id="current-password" type="password" name="current_password" autocomplete="current-password" required>
+ <label for="new-password">新しいパスワード（12〜128文字）</label>
+ <input id="new-password" type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="128" required>
+ <label for="confirm-password">新しいパスワード（確認）</label>
+ <input id="confirm-password" type="password" name="confirm_password" autocomplete="new-password" minlength="12" maxlength="128" required>
+ <button>パスワードを変更する</button>
+</form>""", title='管理パスワード変更', error=error)
+
+@app.route('/admin/password', methods=['GET', 'POST'])
+def change_admin_password():
+ if not session.get('admin'):
+  if request.method == 'GET':
+   return redirect(url_for('admin'))
+  abort(403)
+ if request.method == 'GET':
+  return admin_password_form()
+
+ current = request.form.get('current_password', '')
+ new = request.form.get('new_password', '')
+ if not 12 <= len(new) <= 128 or not new.strip():
+  return admin_password_form('新しいパスワードは12〜128文字で入力してください。'), 400
+ if new != request.form.get('confirm_password'):
+  return admin_password_form('確認用のパスワードが一致しません。'), 400
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  credentials = admin_credentials(c)
+  version = credentials['version'] if credentials else 0
+  if session.get('admin_version', 0) != version:
+   abort(403)
+  if limited(c, 'admin-password-change'):
+   return admin_password_form('15分後にもう一度お試しください。'), 429
+  if not admin_password_matches(current, credentials):
+   return admin_password_form('現在のパスワードを確認してください。'), 403
+  if new == current:
+   return admin_password_form('現在と異なるパスワードを入力してください。'), 400
+  c.execute('INSERT OR REPLACE INTO admin_credentials VALUES (1, ?, ?)',
+            (generate_password_hash(new), version + 1))
+  c.execute('DELETE FROM attempts WHERE key IN (?, ?)', ('admin', 'admin-password-change'))
+ session.clear()
+ flash('管理パスワードを変更しました。新しいパスワードでログインしてください。')
+ return redirect(url_for('admin'))
+
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)

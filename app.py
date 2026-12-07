@@ -48,7 +48,7 @@ def page(body, **kw):
 <meta name="apple-mobile-web-app-title" content="磯子生花市場">
 <link rel="manifest" href="{{ url_for('static', filename='market.webmanifest') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='yif-icon-180.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='orders-by-receipt') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='market.css', v='product-list-columns') }}">
 </head><body>
 <a class="skip" href="#main">本文へ移動</a>
 <header class="site-header"><div class="wrap">
@@ -471,23 +471,33 @@ def admin_products():
 </form>
 <p class="admin-product-count">{{ products|length }}件を表示 · 新規登録順</p>
 {% if products %}
+<div class="admin-product-columns" aria-hidden="true">
+  <span>商品名</span><span>販売単価</span><span>在庫</span><span></span>
+</div>
 <ul class="admin-product-list" role="list" aria-label="登録済みの商品">
 {% for p in products %}
   <li class="admin-product">
-    <div class="admin-product-overview">
-      {% if p.photo %}<img class="admin-product-thumb" src="{{ p.photo }}" alt="" loading="lazy">
-      {% else %}<span class="admin-product-thumb admin-product-thumb-empty">写真なし</span>{% endif %}
+    <div class="admin-product-info">
+      {% if p.photo %}<img class="admin-product-thumb" src="{{ p.photo }}" alt="" width="56" height="56" loading="lazy">
+      {% else %}<span class="admin-product-thumb admin-product-thumb-empty" aria-hidden="true">写真なし</span>{% endif %}
       <div>
-        <h3 class="admin-product-name" id="product-name-{{ p.id }}">{{ p.name }}</h3>
-        <p class="admin-product-spec">{{ p.category or '未分類' }}{% if p.origin %} · {{ p.origin }}{% endif %}{% if p.spec %} · {{ p.spec }}{% endif %}</p>
+        <h2 class="admin-product-name">{{ p.name }}</h2>
+        <p class="admin-product-spec"><span class="admin-product-category">{{ p.category or '未分類' }}</span>
+          {% if p.origin %}<span>{{ p.origin }}</span>{% endif %}
+          {% if p.spec %}<span>{{ p.spec }}</span>{% endif %}
+        </p>
       </div>
-      <dl class="admin-product-metrics">
-        <div><dt>販売単価</dt><dd>{{ '{:,}'.format(p.price) }}円</dd></div>
-        <div><dt>在庫</dt><dd{% if not p.stock %} class="admin-stock-empty"{% endif %}>{{ '{:,}'.format(p.stock) ~ '本' if p.stock else '在庫なし' }}</dd></div>
-      </dl>
-      <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
-         aria-label="{{ p.name }}を編集">編集</a>
     </div>
+    <p class="admin-product-value">
+      <span class="admin-product-label">販売単価</span><strong>{{ '{:,}'.format(p.price) }}円</strong>
+    </p>
+    <p class="admin-product-value">
+      <span class="admin-product-label">在庫</span>
+      {% if p.stock %}<strong>{{ '{:,}'.format(p.stock) }}本</strong>
+      {% else %}<strong class="admin-stock-empty">在庫なし</strong>{% endif %}
+    </p>
+    <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
+       aria-label="{{ p.name }}を編集">編集</a>
   </li>
 {% endfor %}
 </ul>

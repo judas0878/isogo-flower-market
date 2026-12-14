@@ -17,7 +17,32 @@ FLOWER_NAMES = {
  'トルコキキョウ': ('トルコキキョウ', 'トルコ桔梗', 'リシアンサス'),
  'ガーベラ': ('ガーベラ',),
 }
-PRODUCT_CATEGORIES = (*FLOWER_NAMES, '仏花', '洋花', '枝物', '鉢')
+PRODUCT_CATEGORY_GROUPS = {
+ '切り花': (
+  *FLOWER_NAMES, '小菊', 'スプレー菊', 'ピンポンマム', 'スプレーバラ',
+  'スプレーカーネーション', 'チューリップ', 'ラナンキュラス', 'ダリア',
+  'アネモネ', 'スイートピー', 'フリージア', '金魚草', 'スターチス',
+  'ハイブリッドスターチス', 'かすみ草', 'デルフィニウム', 'ラークスパー',
+  'シャクヤク', 'ボタン', 'アジサイ', 'ヒマワリ', 'グラジオラス',
+  'アイリス', 'カラー', 'アンスリウム', 'デンファレ', 'シンビジウム',
+  'オンシジウム', 'コチョウラン', 'リンドウ', 'ケイトウ', 'ワレモコウ',
+  'アスター', 'ヒペリカム', 'エリンジウム', 'ブルースター', 'マトリカリア',
+  'スカビオサ', 'レースフラワー', 'アストランティア', 'ニゲラ',
+  'クリスマスローズ', 'スイセン', 'センニチコウ', 'ゴデチア',
+  'ソリダゴ', 'ソリダスター', 'ナデシコ', 'キキョウ', 'ハス',
+  'プロテア', 'ピンクッション', 'リューカデンドロン', 'バンクシア',
+  'ストレリチア', 'クルクマ', 'コスモス', 'ルピナス', 'ブプレウルム',
+ ),
+ '枝物・葉物・実物': (
+  'サクラ', 'ウメ', 'モモ', 'レンギョウ', 'コデマリ', 'ユキヤナギ',
+  'ドウダンツツジ', 'ミモザ', 'ユーカリ', '松', '南天', 'サンキライ',
+  'ヒバ', 'ススキ', 'パンパスグラス', 'ドラセナ', 'モンステラ',
+  'レザーファン', 'ルスカス', 'アイビー', 'アスパラガス', 'ハラン',
+  'タマシダ', 'ヤツデ', '榊', '樒',
+ ),
+ 'その他': ('仏花', '墓花', '洋花', '枝物', '葉物', '実物', '鉢', '観葉植物'),
+}
+PRODUCT_CATEGORIES = tuple(name for group in PRODUCT_CATEGORY_GROUPS.values() for name in group)
 
 
 def product_categories(names):
@@ -559,7 +584,10 @@ def admin_product_form(product_id=None):
    p = c.execute('SELECT * FROM products WHERE id=?', (product_id,)).fetchone()
    if p is None:
     abort(404)
- categories = product_categories((*PRODUCT_CATEGORIES, *(row['category'] for row in registered_categories)))
+ category_groups = PRODUCT_CATEGORY_GROUPS.copy()
+ custom_categories = sorted({row['category'] for row in registered_categories if row['category']} - set(PRODUCT_CATEGORIES))
+ if custom_categories:
+  category_groups['追加済みの分類'] = custom_categories
  title = '商品を編集' if p else '新しい商品を登録'
  return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
 <h1>{{ title }}</h1>
@@ -573,12 +601,18 @@ def admin_product_form(product_id=None):
 </select>
 {% endfor %}
 <label for="flower-category">商品分類（花の種類）</label>
-<input id="flower-category" name="category" list="flower-categories" value="{{ p.category if p else '' }}"
- maxlength="60" placeholder="例：菊、メリア、ストック" aria-describedby="flower-category-help" {% if not p %}required{% endif %}>
-<datalist id="flower-categories">{% for category in categories %}<option value="{{ category }}"></option>{% endfor %}</datalist>
-<p id="flower-category-help">候補から選ぶか、新しい花の種類を入力してください。</p>
+<select id="flower-category" name="category">
+ <option value="">分類を選択</option>
+ {% for group, names in category_groups.items() %}
+ <optgroup label="{{ group }}">
+  {% for name in names %}<option value="{{ name }}"{% if p and p.category == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+ </optgroup>
+ {% endfor %}
+</select>
+<label for="custom-category">分類を新しく追加（任意）</label>
+<input id="custom-category" name="custom_category" maxlength="60" placeholder="一覧にない花の種類">
 <label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
-''', p=p, title=title, categories=categories, grade_fields=PRODUCT_GRADE_FIELDS)
+''', p=p, title=title, category_groups=category_groups, grade_fields=PRODUCT_GRADE_FIELDS)
 
 @app.post('/product')
 def product():
@@ -586,7 +620,7 @@ def product():
  try:nums=[int(request.form[k]) for k in ('cost','price','stock')]
  except ValueError:abort(400)
  if min(nums)<0 or not request.form['name'].strip():abort(400)
- category = request.form.get('category')
+ category = request.form.get('custom_category', '').strip() or request.form.get('category')
  if category is not None:
   category = category.strip()
   if len(category) > 60 or any(ord(char) < 32 or ord(char) == 127 for char in category):

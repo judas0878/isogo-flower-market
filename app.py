@@ -42,7 +42,7 @@ def classify_existing_products(c):
 
 PRODUCT_GRADE_FIELDS = (
  ('quality_grade', '等級', ('特秀', '秀', '優', '良', 'A', 'B', 'C')),
- ('size_class', '階級', ('3L', '2L', 'L', 'M', 'S', '2S', *(f'{cm}cm' for cm in range(20, 121, 5)))),
+ ('size_class', '階級', ('4L', '3L', '2L', 'L', 'M', 'S', '2S', *(f'{cm}cm' for cm in range(20, 121, 5)))),
 )
 PHOTO_LIMIT = 20 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = PHOTO_LIMIT + 64 * 1024

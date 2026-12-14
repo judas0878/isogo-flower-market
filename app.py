@@ -40,6 +40,10 @@ def classify_existing_products(c):
    c.execute('UPDATE products SET category=? WHERE id=?', (matches[0], product['id']))
 
 
+PRODUCT_GRADE_FIELDS = (
+ ('quality_grade', '等級', ('特秀', '秀', '優', '良', 'A', 'B', 'C')),
+ ('size_class', '階級', ('3L', '2L', 'L', 'M', 'S', '2S', *(f'{cm}cm' for cm in range(20, 121, 5)))),
+)
 PHOTO_LIMIT = 20 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = PHOTO_LIMIT + 64 * 1024
 app.secret_key=os.environ.get('SECRET_KEY') or secrets.token_hex(32)
@@ -58,7 +62,7 @@ with db() as c:
   c.execute('INSERT OR IGNORE INTO products(id,name,cost,price,stock) VALUES(1,"白菊",90,100,500)')
 with db() as c:
  c.execute('BEGIN IMMEDIATE')
- for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""','receipt':'TEXT'})]:
+ for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''", 'quality_grade':"TEXT NOT NULL DEFAULT ''", 'size_class':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""','receipt':'TEXT'})]:
   existing={r['name'] for r in c.execute('PRAGMA table_info('+table+')')}
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
@@ -161,11 +165,12 @@ def home():
   <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in visible_categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
-  <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
+  <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}} {{p.quality_grade}} {{p.size_class}}" data-category="{{p.category}}">
   {% if p.photo %}<img src="{{p.photo}}" alt="" loading="lazy">{% else %}<span class="catalog-photo-empty">写真なし</span>{% endif %}
   <div class="product-details"><h2>{{p.name}}</h2>
   {% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}
   {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
+  {% if p.quality_grade or p.size_class %}<p>{% if p.quality_grade %}等級 {{ p.quality_grade }}{% endif %}{% if p.size_class %}　階級 {{ p.size_class }}{% endif %}</p>{% endif %}
   <div class="catalog-product-price"><p class="price"><span>1本</span> {{'{:,}'.format(p.price)}}円</p>
   <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p></div></div>
   {% if p.stock %}<div class="catalog-product-quantity"><label for="quantity-{{p.id}}">注文数（本）<span class="visually-hidden"> {{p.name}}</span></label><div class="quantity"><button hidden type="button" data-step="-1" aria-label="{{p.name}}を1本減らす">−</button><input id="quantity-{{p.id}}" name="q_{{p.id}}" data-price="{{p.price}}" type="number" inputmode="numeric" min="0" max="{{p.stock}}" value="0"><button hidden type="button" data-step="1" aria-label="{{p.name}}を1本増やす">＋</button></div></div>{% endif %}
@@ -488,7 +493,7 @@ def admin_products():
  if query:
   needle = query.casefold()
   products = [p for p in products
-              if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'spec'))]
+              if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'spec', 'quality_grade', 'size_class'))]
  return page('''<nav class="account" aria-label="商品管理">
   <a href="{{ url_for('admin') }}">管理画面へ戻る</a>
   <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
@@ -522,6 +527,8 @@ def admin_products():
         <p class="admin-product-spec"><span class="admin-product-category">{{ p.category or '未分類' }}</span>
           {% if p.origin %}<span>{{ p.origin }}</span>{% endif %}
           {% if p.spec %}<span>{{ p.spec }}</span>{% endif %}
+          {% if p.quality_grade %}<span>等級 {{ p.quality_grade }}</span>{% endif %}
+          {% if p.size_class %}<span>階級 {{ p.size_class }}</span>{% endif %}
         </p>
       </div>
     </div>
@@ -558,13 +565,21 @@ def admin_product_form(product_id=None):
  return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
 <h1>{{ title }}</h1>
 {% if p %}<p>{{ p.name }}</p>{% endif %}
-<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="flower-category">商品分類（花の種類）</label>
+<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label>
+{% for field, label, options in grade_fields %}
+<label for="{{ field }}">{{ label }}</label>
+<select id="{{ field }}" name="{{ field }}">
+ <option value="">未指定</option>
+ {% for option in options %}<option value="{{ option }}"{% if p and p[field] == option %} selected{% endif %}>{{ option }}</option>{% endfor %}
+</select>
+{% endfor %}
+<label for="flower-category">商品分類（花の種類）</label>
 <input id="flower-category" name="category" list="flower-categories" value="{{ p.category if p else '' }}"
  maxlength="60" placeholder="例：菊、メリア、ストック" aria-describedby="flower-category-help" {% if not p %}required{% endif %}>
 <datalist id="flower-categories">{% for category in categories %}<option value="{{ category }}"></option>{% endfor %}</datalist>
 <p id="flower-category-help">候補から選ぶか、新しい花の種類を入力してください。</p>
 <label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
-''', p=p, title=title, categories=categories)
+''', p=p, title=title, categories=categories, grade_fields=PRODUCT_GRADE_FIELDS)
 
 @app.post('/product')
 def product():
@@ -579,6 +594,10 @@ def product():
    abort(400)
  if not category and not request.form['id']:
   abort(400)
+ grades = tuple(request.form.get(field) for field, _, _ in PRODUCT_GRADE_FIELDS)
+ for grade, (_, _, options) in zip(grades, PRODUCT_GRADE_FIELDS):
+  if grade not in (None, '', *options):
+   abort(400)
  upload = request.files.get('photo_file')
  jpeg = None
  if upload and upload.filename:
@@ -590,11 +609,11 @@ def product():
   vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
   product_id = request.form['id']
   if product_id:
-   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=?,category=COALESCE(?,category) WHERE id=?', (*vals, category, product_id))
+   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=?,category=COALESCE(?,category),quality_grade=COALESCE(?,quality_grade),size_class=COALESCE(?,size_class) WHERE id=?', (*vals, category, *grades, product_id))
    if not updated.rowcount:
     abort(404)
   else:
-   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec,category) VALUES(?,?,?,?,?,?,?)', (*vals, category or '')).lastrowid
+   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec,category,quality_grade,size_class) VALUES(?,?,?,?,?,?,?,?,?)', (*vals, category, *(grade or '' for grade in grades))).lastrowid
   if jpeg is not None:
    c.execute('INSERT OR REPLACE INTO product_photos (product_id,jpeg) VALUES (?,?)', (product_id,jpeg))
    c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))

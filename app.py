@@ -20,6 +20,12 @@ FLOWER_NAMES = {
 PRODUCT_CATEGORIES = (*FLOWER_NAMES, '仏花', '洋花', '枝物', '鉢')
 
 
+def product_categories(names):
+ available = set(filter(None, names))
+ defaults = [name for name in PRODUCT_CATEGORIES if name in available]
+ return defaults + sorted(available.difference(PRODUCT_CATEGORIES))
+
+
 def classify_existing_products(c):
  c.execute('CREATE TABLE IF NOT EXISTS product_migrations (name TEXT PRIMARY KEY)')
  if not c.execute("INSERT OR IGNORE INTO product_migrations VALUES ('flower_categories')").rowcount:
@@ -98,7 +104,7 @@ def page(body, **kw):
   <p class="footer-copyright"><small>© 有限会社 横浜磯子生花市場</small></p>
  </div>
 </footer>
-</body></html>""", csrf=session['csrf'], categories=PRODUCT_CATEGORIES, **kw)
+</body></html>""", csrf=session['csrf'], **kw)
 
 @app.get('/contact')
 def contact():
@@ -145,8 +151,7 @@ def home():
   m=c.execute('SELECT * FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone()
   if not m:return login_form()
   products = c.execute('SELECT * FROM products').fetchall()
-  available_categories = {p['category'] for p in products}
-  visible_categories = [category for category in PRODUCT_CATEGORIES if category in available_categories]
+  visible_categories = product_categories(p['category'] for p in products)
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
   <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
@@ -473,10 +478,11 @@ def admin_products():
  if not session.get('admin'):abort(403)
  query = request.args.get('q', '').strip()
  category = request.args.get('category', '')
- if category not in PRODUCT_CATEGORIES:
-  category = ''
  with db() as c:
   products = c.execute('SELECT * FROM products ORDER BY id DESC').fetchall()
+ categories = product_categories(p['category'] for p in products)
+ if category not in categories:
+  category = ''
  if category:
   products = [p for p in products if p['category'] == category]
  if query:
@@ -534,24 +540,31 @@ def admin_products():
 </ul>
 {% else %}
   <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
-{% endif %}''',title='登録済み商品一覧',products=products,query=query,category=category)
+{% endif %}''',title='登録済み商品一覧',products=products,query=query,category=category,categories=categories)
 
 @app.get('/admin/products/new')
 @app.get('/admin/products/<int:product_id>/edit')
 def admin_product_form(product_id=None):
  if not session.get('admin'):abort(403)
  p = None
- if product_id is not None:
-  with db() as c:
+ with db() as c:
+  registered_categories = c.execute('SELECT DISTINCT category FROM products').fetchall()
+  if product_id is not None:
    p = c.execute('SELECT * FROM products WHERE id=?', (product_id,)).fetchone()
-  if p is None:
-   abort(404)
+   if p is None:
+    abort(404)
+ categories = product_categories((*PRODUCT_CATEGORIES, *(row['category'] for row in registered_categories)))
  title = '商品を編集' if p else '新しい商品を登録'
  return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
 <h1>{{ title }}</h1>
 {% if p %}<p>{{ p.name }}</p>{% endif %}
-<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="category-{{p.id if p else 'new'}}">商品分類</label><select id="category-{{p.id if p else 'new'}}" name="category" {% if not p %}required{% endif %}>{% if not p or not p.category %}<option value="">{{'未分類' if p else '分類を選んでください'}}</option>{% endif %}{% for category in categories %}<option value="{{category}}" {% if p and p.category == category %}selected{% endif %}>{{category}}</option>{% endfor %}</select><label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
-''', p=p, title=title)
+<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label><label for="flower-category">商品分類（花の種類）</label>
+<input id="flower-category" name="category" list="flower-categories" value="{{ p.category if p else '' }}"
+ maxlength="60" placeholder="例：菊、メリア、ストック" aria-describedby="flower-category-help" {% if not p %}required{% endif %}>
+<datalist id="flower-categories">{% for category in categories %}<option value="{{ category }}"></option>{% endfor %}</datalist>
+<p id="flower-category-help">候補から選ぶか、新しい花の種類を入力してください。</p>
+<label>商品写真（20 MBまで）<input type="file" name="photo_file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"></label><label>原価<input name="cost" type="number" min="0" required value="{{p.cost if p else 0}}"></label><label>販売単価<input name="price" type="number" min="0" required value="{{p.price if p else 0}}"></label><label>在庫<input name="stock" type="number" min="0" required value="{{p.stock if p else 0}}"></label><button>{{'変更を保存' if p else '商品を登録'}}</button></form>
+''', p=p, title=title, categories=categories)
 
 @app.post('/product')
 def product():
@@ -560,7 +573,11 @@ def product():
  except ValueError:abort(400)
  if min(nums)<0 or not request.form['name'].strip():abort(400)
  category = request.form.get('category')
- if category not in (None, '', *PRODUCT_CATEGORIES):
+ if category is not None:
+  category = category.strip()
+  if len(category) > 60 or any(ord(char) < 32 or ord(char) == 127 for char in category):
+   abort(400)
+ if not category and not request.form['id']:
   abort(400)
  upload = request.files.get('photo_file')
  jpeg = None

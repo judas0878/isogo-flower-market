@@ -1,12 +1,39 @@
 import os, sqlite3, secrets, hmac, time
 from io import BytesIO
+from unicodedata import normalize
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 from flask import Response, Flask, flash, request, session, redirect, render_template_string, abort, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 register_heif_opener(thumbnails=False)
 app=Flask(__name__)
-PRODUCT_CATEGORIES = ('仏花', '洋花', '枝物', '鉢')
+FLOWER_NAMES = {
+ '菊': ('菊', 'キク', 'スプレーマム', 'ピンポンマム'),
+ 'メリア': ('メリア', 'アルストロメリア', 'アルストロ'),
+ 'ストック': ('ストック',),
+ 'バラ': ('バラ', '薔薇'),
+ 'カーネーション': ('カーネーション',),
+ 'ユリ': ('ユリ', '百合'),
+ 'トルコキキョウ': ('トルコキキョウ', 'トルコ桔梗', 'リシアンサス'),
+ 'ガーベラ': ('ガーベラ',),
+}
+PRODUCT_CATEGORIES = (*FLOWER_NAMES, '仏花', '洋花', '枝物', '鉢')
+
+
+def classify_existing_products(c):
+ c.execute('CREATE TABLE IF NOT EXISTS product_migrations (name TEXT PRIMARY KEY)')
+ if not c.execute("INSERT OR IGNORE INTO product_migrations VALUES ('flower_categories')").rowcount:
+  return
+ products = c.execute("SELECT id, name FROM products WHERE category IN ('', '洋花', '仏花')").fetchall()
+ for product in products:
+  name = normalize('NFKC', product['name'] or '')
+  if any(word in name for word in ('仏花', '墓花', '花束', 'ミックス', 'アソート')):
+   continue
+  matches = [category for category, names in FLOWER_NAMES.items() if any(word in name for word in names)]
+  if len(matches) == 1:
+   c.execute('UPDATE products SET category=? WHERE id=?', (matches[0], product['id']))
+
+
 PHOTO_LIMIT = 20 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = PHOTO_LIMIT + 64 * 1024
 app.secret_key=os.environ.get('SECRET_KEY') or secrets.token_hex(32)
@@ -30,6 +57,7 @@ with db() as c:
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
  c.execute('CREATE INDEX IF NOT EXISTS orders_receipt_idx ON orders(receipt)')
+ classify_existing_products(c)
 @app.before_request
 def guard():
  if session.get('admin'):
@@ -116,13 +144,16 @@ def home():
  with db() as c:
   m=c.execute('SELECT * FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone()
   if not m:return login_form()
+  products = c.execute('SELECT * FROM products').fetchall()
+  available_categories = {p['category'] for p in products}
+  visible_categories = [category for category in PRODUCT_CATEGORIES if category in available_categories]
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
   <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">注文する商品は「＋」で本数を追加できます。</p>
-  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
+  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in visible_categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
   <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}}" data-category="{{p.category}}">
@@ -140,7 +171,7 @@ def home():
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
   <script src="{{ url_for('static', filename='order.js', v='selected-rows') }}" defer></script>
-  {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=c.execute('SELECT * FROM products').fetchall())
+  {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=products, visible_categories=visible_categories)
 
 @app.post('/basket')
 def basket():

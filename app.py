@@ -162,14 +162,14 @@ def home():
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">注文する商品は「＋」で本数を追加できます。</p>
-  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in visible_categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・規格"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
+  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in visible_categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・等級・階級"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
-  <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.spec}} {{p.quality_grade}} {{p.size_class}}" data-category="{{p.category}}">
+  <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.quality_grade}} {{p.size_class}}" data-category="{{p.category}}">
   {% if p.photo %}<img src="{{p.photo}}" alt="" loading="lazy">{% else %}<span class="catalog-photo-empty">写真なし</span>{% endif %}
   <div class="product-details"><h2>{{p.name}}</h2>
   {% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}
-  {% if p.origin or p.spec %}<p>{{p.origin}} {{p.spec}}</p>{% endif %}
+  {% if p.origin %}<p>{{p.origin}}</p>{% endif %}
   {% if p.quality_grade or p.size_class %}<p>{% if p.quality_grade %}等級 {{ p.quality_grade }}{% endif %}{% if p.size_class %}　階級 {{ p.size_class }}{% endif %}</p>{% endif %}
   <div class="catalog-product-price"><p class="price"><span>1本</span> {{'{:,}'.format(p.price)}}円</p>
   <p class="stock{% if not p.stock %} sold-out{% endif %}">{% if p.stock %}在庫 {{p.stock}}本{% else %}在庫なし{% endif %}</p></div></div>
@@ -493,7 +493,7 @@ def admin_products():
  if query:
   needle = query.casefold()
   products = [p for p in products
-              if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'spec', 'quality_grade', 'size_class'))]
+              if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'quality_grade', 'size_class'))]
  return page('''<nav class="account" aria-label="商品管理">
   <a href="{{ url_for('admin') }}">管理画面へ戻る</a>
   <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
@@ -502,7 +502,7 @@ def admin_products():
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
   <div><label for="admin-product-search">商品を探す</label>
-  <input id="admin-product-search" type="search" name="q" placeholder="商品名・産地・規格" value="{{ query }}"></div>
+  <input id="admin-product-search" type="search" name="q" placeholder="商品名・産地・等級・階級" value="{{ query }}"></div>
   <div><label for="admin-product-category">商品分類</label>
   <select id="admin-product-category" name="category">
     <option value="">すべて</option>
@@ -526,7 +526,6 @@ def admin_products():
         <h2 class="admin-product-name">{{ p.name }}</h2>
         <p class="admin-product-spec"><span class="admin-product-category">{{ p.category or '未分類' }}</span>
           {% if p.origin %}<span>{{ p.origin }}</span>{% endif %}
-          {% if p.spec %}<span>{{ p.spec }}</span>{% endif %}
           {% if p.quality_grade %}<span>等級 {{ p.quality_grade }}</span>{% endif %}
           {% if p.size_class %}<span>階級 {{ p.size_class }}</span>{% endif %}
         </p>
@@ -565,7 +564,7 @@ def admin_product_form(product_id=None):
  return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
 <h1>{{ title }}</h1>
 {% if p %}<p>{{ p.name }}</p>{% endif %}
-<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label><label>規格<input name="spec" value="{{p.spec if p else ''}}"></label>
+<form method="post" action="/product" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{p.id if p else ''}}"><label>商品名<input name="name" required value="{{p.name if p else ''}}"></label><label>産地<input name="origin" value="{{p.origin if p else ''}}"></label>
 {% for field, label, options in grade_fields %}
 <label for="{{ field }}">{{ label }}</label>
 <select id="{{ field }}" name="{{ field }}">
@@ -606,14 +605,14 @@ def product():
   except (OSError, ValueError, SyntaxError, RuntimeError, Image.DecompressionBombError):
    return page("""<p>写真を読み込めませんでした。JPEG・PNG・WebP・HEICの写真を選び直してください。</p><a href="{{url_for('admin_products')}}">登録済み商品一覧へ戻る</a>"""), 400
  with db() as c:
-  vals=(request.form['name'],*nums,request.form.get('origin',''),request.form.get('spec',''))
+  vals=(request.form['name'],*nums,request.form.get('origin',''))
   product_id = request.form['id']
   if product_id:
-   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,spec=?,category=COALESCE(?,category),quality_grade=COALESCE(?,quality_grade),size_class=COALESCE(?,size_class) WHERE id=?', (*vals, category, *grades, product_id))
+   updated = c.execute('UPDATE products SET name=?,cost=?,price=?,stock=?,origin=?,category=COALESCE(?,category),quality_grade=COALESCE(?,quality_grade),size_class=COALESCE(?,size_class) WHERE id=?', (*vals, category, *grades, product_id))
    if not updated.rowcount:
     abort(404)
   else:
-   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,spec,category,quality_grade,size_class) VALUES(?,?,?,?,?,?,?,?,?)', (*vals, category, *(grade or '' for grade in grades))).lastrowid
+   product_id = c.execute('INSERT INTO products(name,cost,price,stock,origin,category,quality_grade,size_class) VALUES(?,?,?,?,?,?,?,?)', (*vals, category, *(grade or '' for grade in grades))).lastrowid
   if jpeg is not None:
    c.execute('INSERT OR REPLACE INTO product_photos (product_id,jpeg) VALUES (?,?)', (product_id,jpeg))
    c.execute('UPDATE products SET photo=? WHERE id=?', (f'/product-photo/{product_id}',product_id))

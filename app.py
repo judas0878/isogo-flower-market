@@ -1,4 +1,5 @@
 import os, sqlite3, secrets, hmac, time
+from collections import Counter
 from io import BytesIO
 from unicodedata import normalize
 from PIL import Image, ImageOps
@@ -49,6 +50,14 @@ def product_categories(names):
  available = set(filter(None, names))
  defaults = [name for name in PRODUCT_CATEGORIES if name in available]
  return defaults + sorted(available.difference(PRODUCT_CATEGORIES))
+
+
+def product_category_groups(names):
+ groups = PRODUCT_CATEGORY_GROUPS.copy()
+ custom_categories = sorted(set(filter(None, names)).difference(PRODUCT_CATEGORIES))
+ if custom_categories:
+  groups['追加済みの分類'] = custom_categories
+ return groups
 
 
 def classify_existing_products(c):
@@ -180,14 +189,25 @@ def home():
   m=c.execute('SELECT * FROM members WHERE id=? AND active=1',(session.get('member',''),)).fetchone()
   if not m:return login_form()
   products = c.execute('SELECT * FROM products').fetchall()
-  visible_categories = product_categories(p['category'] for p in products)
+  category_counts = Counter(p['category'] for p in products)
+  category_groups = product_category_groups(category_counts)
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
   <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
   <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
   <p class="lead">注文する商品は「＋」で本数を追加できます。</p>
-  <div class="catalog-search" hidden><div class="category-filter" role="group" aria-label="商品分類"><button type="button" data-filter="" aria-pressed="true">すべて</button>{% for category in visible_categories %}<button type="button" data-filter="{{category}}" aria-pressed="false">{{category}}</button>{% endfor %}</div><label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・等級・階級"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
+  <div class="catalog-search" hidden>
+  <label for="catalog-category">花の種類で絞り込む</label>
+  <select id="catalog-category">
+   <option value="">すべての種類</option>
+   {% for group, names in category_groups.items() %}
+   <optgroup label="{{ group }}">
+    {% for name in names %}<option value="{{ name }}">{{ name }}（{{ category_counts[name] }}件）</option>{% endfor %}
+   </optgroup>
+   {% endfor %}
+  </select>
+  <label for="product-search">商品を探す</label><input type="search" id="product-search" placeholder="商品名・産地・等級・階級"><p id="search-count" aria-live="polite">{{ products|length }}件の商品</p></div>
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
   <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.quality_grade}} {{p.size_class}}" data-category="{{p.category}}">
@@ -205,8 +225,8 @@ def home():
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
-  <script src="{{ url_for('static', filename='order.js', v='selected-rows') }}" defer></script>
-  {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=products, visible_categories=visible_categories)
+  <script src="{{ url_for('static', filename='order.js', v='catalog-categories') }}" defer></script>
+  {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=products, category_groups=category_groups, category_counts=category_counts)
 
 @app.post('/basket')
 def basket():
@@ -584,10 +604,7 @@ def admin_product_form(product_id=None):
    p = c.execute('SELECT * FROM products WHERE id=?', (product_id,)).fetchone()
    if p is None:
     abort(404)
- category_groups = PRODUCT_CATEGORY_GROUPS.copy()
- custom_categories = sorted({row['category'] for row in registered_categories if row['category']} - set(PRODUCT_CATEGORIES))
- if custom_categories:
-  category_groups['追加済みの分類'] = custom_categories
+ category_groups = product_category_groups(row['category'] for row in registered_categories)
  title = '商品を編集' if p else '新しい商品を登録'
  return page('''<p><a href="{{ url_for('admin_products') }}">登録済み商品一覧へ戻る</a></p>
 <h1>{{ title }}</h1>

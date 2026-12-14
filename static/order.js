@@ -4,8 +4,7 @@ const form = document.getElementById("order-form");
 const products = [...form.querySelectorAll("[data-search]")];
 const quantities = [...form.querySelectorAll("[data-price]")];
 const search = document.getElementById("product-search");
-const filters = [...document.querySelectorAll("[data-filter]")];
-let activeCategory = "";
+const category = document.getElementById("catalog-category");
 const count = document.getElementById("search-count");
 const summary = form.querySelector(".order-summary");
 const selectedQuantity = document.getElementById("selected-quantity");
@@ -51,6 +50,7 @@ function normalize(value) {
 }
 function filterProducts() {
   const keyword = normalize(search.value.trim());
+  const activeCategory = category.value;
   let visible = 0;
   for (const product of products) {
     product.hidden = (activeCategory !== "" && product.dataset.category !== activeCategory) ||
@@ -61,15 +61,7 @@ function filterProducts() {
 }
 search.closest(".catalog-search").hidden = false;
 search.addEventListener("input", filterProducts);
-for (const button of filters) {
-  button.addEventListener("click", () => {
-    activeCategory = button.dataset.filter;
-    for (const filter of filters) {
-      filter.setAttribute("aria-pressed", String(filter === button));
-    }
-    filterProducts();
-  });
-}
+category.addEventListener("change", filterProducts);
 form.addEventListener("submit", () => {
   for (const product of products) product.hidden = false;
 });

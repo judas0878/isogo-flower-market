@@ -356,7 +356,7 @@ def admin():
    receipt_key = (order['receipt'] or order['batch'] or order['id'],
                   order['delivery'], order['method'], order['note'])
    receipts.setdefault(receipt_key, []).append(order)
-  return page('''<h3>市場管理</h3><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文者別の注文一覧</h2>
+  return page('''<h3>市場管理</h3><a href="/admin/bulk">入荷を一括登録</a><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文者別の注文一覧</h2>
 <form class="order-customer-search" method="get" action="{{ url_for('admin') }}">
  <div>
   <label for="customer-search">注文者を探す</label>
@@ -543,7 +543,7 @@ def admin_products():
   <a href="{{ url_for('admin') }}">管理画面へ戻る</a>
   <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
 </nav>
-<h1>登録済み商品一覧</h1>
+<h1>登録済み商品一覧</h1><a class="secondary" href="/admin/bulk">＋ 入荷を一括登録</a>
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
   <div><label for="admin-product-search">商品を探す</label>
@@ -715,4 +715,214 @@ def packing():
  with db() as c:
   rows=c.execute('SELECT o.delivery,m.name,o.member,o.product,o.method,sum(o.qty) AS qty FROM orders o LEFT JOIN members m ON m.id=o.member WHERE (?="" OR o.delivery=?) AND o.status NOT IN ("取消","完了") GROUP BY o.delivery,o.member,o.product,o.method ORDER BY o.delivery,o.member,o.product',(d,d)).fetchall()
   return page('''<a href="/admin">管理画面へ</a><h3>納品日別仕分け一覧</h3><form><input type="date" name="delivery" value="{{d}}"><button>絞り込む</button></form>{% for r in rows %}<section>{{r.delivery}} / {{r.name or r.member}}<br>{{r.product}} × {{r.qty}}本 / {{r.method}}</section>{% else %}<p>対象注文なし</p>{% endfor %}''',rows=rows,d=d)
+import csv, io, json, zipfile
+from flask import jsonify
+
+class BulkConflict(Exception):pass
+@app.route('/admin/bulk', methods=['GET','POST'])
+def bulk():
+ if not session.get('admin'): return redirect('/admin') if request.method=='GET' else abort(403)
+ if request.method=='GET':
+  with db() as c:
+   rows=[dict(p) for p in c.execute("SELECT id,name,category,quality_grade,size_class,origin,cost,price,stock,photo FROM products ORDER BY id DESC")]
+  return page(BULK_PAGE,title='商品一括登録',items=rows,cats=PRODUCT_CATEGORIES,grades=PRODUCT_GRADE_FIELDS,nonce=secrets.token_hex(16))
+ if 'file' in request.files or 'paste' in request.form:
+  try:
+   f=request.files.get('file')
+   if f and f.filename.lower().endswith('.xlsx'):
+    from openpyxl import load_workbook
+    with zipfile.ZipFile(f.stream) as z:
+     if sum(i.file_size for i in z.infolist())>24000000: raise ValueError
+    f.stream.seek(0)
+    book=load_workbook(f.stream,read_only=True,data_only=True,keep_links=False)
+    sheet=book.active
+    if (sheet.max_column or 0)>32:raise ValueError
+    data=sheet.iter_rows(values_only=True,max_col=32)
+   else:
+    if f:
+     raw=f.read(2000001)
+     if len(raw)>2000000:raise ValueError
+     try:s=raw.decode('utf-8-sig')
+     except UnicodeError:s=raw.decode('cp932')
+    else:s=request.form['paste']
+    data=csv.reader(io.StringIO(s),delimiter='\t' if '\t' in s else ',')
+   out=[]
+   for i,row in enumerate(data):
+    if i>500:raise ValueError
+    row=[str(v if v is not None else '').strip() for v in row]
+    while row and not row[-1]:row.pop()
+    if not row or row[0] in ('商品名','品名'):continue
+    if len(row)>8 or any(len(v)>150 for v in row):raise ValueError
+    out.append(row)
+   if not 1<=len(out)<=100:raise ValueError
+   return jsonify(out)
+  except Exception:
+   return '読み込めません。指定の列順で、8列以内・商品100件以内にしてください。',400
+ try:
+  batch=json.loads(request.form['batch'])
+  key=request.form['nonce']
+  if len(key)!=32 or not isinstance(batch,list) or not 1<=len(batch)<=100:raise ValueError
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   c.execute('CREATE TABLE IF NOT EXISTS bulk_receipts(token TEXT PRIMARY KEY)')
+   if c.execute('INSERT OR IGNORE INTO bulk_receipts VALUES(?)',(key,)).rowcount!=1:return '登録済みです。一覧を確認してください。',409
+   seen=set()
+   for i,r in enumerate(batch,1):
+    name,cat,grade,size,origin,cost,qty,price,ref,old=r
+    ident=(name,cat,grade,size,origin)
+    if not name or not cat or len(cat)>60 or ident in seen or any(not isinstance(v,str) or len(v)>150 or not v.isprintable() for v in ident):raise ValueError
+    seen.add(ident)
+    if any(v and v not in g[2] for v,g in zip((grade,size),PRODUCT_GRADE_FIELDS)):raise ValueError
+    if any(not isinstance(v,str) or not v.isdecimal() or not 0<int(v)<=10000000 for v in (cost,qty,price)):raise ValueError
+    found=c.execute('SELECT * FROM products WHERE name=? AND category=? AND quality_grade=? AND size_class=? AND origin=?',ident).fetchall()
+    if len(found)>1:raise BulkConflict(f'{i}行目に一致する商品が複数あります。商品一覧で確認してください。')
+    if found:
+     p=found[0]
+     if ref!=p['id'] or old!=[p['stock'],p['cost'],p['price']]:raise BulkConflict(f'{i}行目の商品情報が変わりました。再読み込みしてください。')
+     c.execute('UPDATE products SET stock=stock+?,cost=?,price=? WHERE id=?',(qty,cost,price,ref))
+    else:
+     if ref is not None:raise ValueError
+     photo=c.execute("SELECT photo FROM products WHERE name=? AND category=? AND photo LIKE '/product-photo/%' ORDER BY id DESC LIMIT 1",(name,cat)).fetchone()
+     c.execute('INSERT INTO products(name,category,quality_grade,size_class,origin,cost,stock,price,photo) VALUES(?,?,?,?,?,?,?,?,?)',(*ident,cost,qty,price,photo[0] if photo else ''))
+  flash(f'{len(batch)}件の入荷を登録しました。')
+  return 'ok'
+ except BulkConflict as e:return Response(str(e),status=409,mimetype="text/plain")
+ except (ValueError,TypeError,KeyError):
+  return '入力内容、等階級、重複行を確認してください。',400
+
+BULK_PAGE=r"""
+<a href="/admin/products">← 登録済み商品一覧</a>
+<h1>商品一括登録</h1>
+<style>
+#bulk input,#bulk select,#bulk button{width:auto;min-height:44px;margin:3px;padding:8px;font-size:16px;max-width:100%}
+#bulk section{padding:16px;background:white;border:1px solid #ccdcd4;border-radius:14px;margin:14px 0}
+#bulk textarea{width:100%;font-size:16px}
+#bulk summary{cursor:pointer;padding:10px;font-weight:bold}
+#bulk article{border-top:2px solid #ddd;padding:14px 0}
+#bulk label{display:inline-flex;flex-direction:column;font-size:15px;margin:3px}
+#bulk output{display:block;font-weight:bold;color:#12644d}
+#bulk .remove{background:#854833;color:white}
+#bulk footer{position:sticky;bottom:0;background:#eff7f1;padding:8px;color:#173d30}
+</style>
+<div id="bulk">
+<section><b>登録済みの商品から選ぶ</b><br>
+<input id="findFlower" placeholder="商品名・産地で検索"><button id="recent">最近の10件を追加</button>
+<div id="choices" style="max-height:190px;overflow:auto"></div></section>
+<section><details><summary>Excel・CSV・伝票の文字から取り込む</summary>
+<p>左から 商品名、分類、等級、階級、産地、仕入単価、入荷本数、販売単価（省略可）。1回100件まで。Excelは選択中のシートを使用します。</p>
+<input type="file" id="sheet" accept=".xlsx,.csv,.tsv">
+<details><summary>伝票写真から文字を読み取る（試験版）</summary>
+<p>写真はブラウザ内で処理します。初回は外部から日本語認識用データをダウンロードします。結果を下の欄で上記の列順に整え、数字を確認してください。</p>
+<input id="bill" type="file" accept="image/jpeg,image/png,image/webp"><output id="state"></output>
+<iframe hidden sandbox="allow-scripts" id="reader" srcdoc='
+<script>
+onmessage=async e=>{
+ if(e.source!==parent)return;
+ let w;
+ try{
+ let lib=document.createElement("script");
+ lib.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+ await new Promise((ok,no)=>{lib.onload=ok;lib.onerror=no;document.head.append(lib)});
+ w=await Tesseract.createWorker("jpn",1,{errorHandler:()=>parent.postMessage({error:true},"*")});
+ let res=await w.recognize(e.data);
+ parent.postMessage({result:res.data.text},"*")
+ }catch(err){parent.postMessage({error:true},"*")}
+ finally{if(w)w.terminate()}
+}
+</script>'></iframe></details>
+<p>Excelのセルやスマホの写真からコピーした文字を、下の例のようにタブかカンマで区切って貼り付けられます。</p>
+<textarea id="paste" rows="4" placeholder="白菊,菊,秀,2L,愛知,80,200"></textarea>
+<button id="readText">貼り付けた内容を追加</button></details></section>
+<label>上乗せ率（％）<input type="number" min="0" max="999" value="5" id="rate" style="width:90px"></label>
+<button id="calc">全行の売価を再計算</button> 1円未満は切り上げ
+<p>同一商品は在庫に加算し、残っている在庫も今回の単価に更新します。入荷本数だけ入力してください。</p>
+<datalist id="cats">{% for c in cats %}<option value="{{c}}">{% endfor %}</datalist>
+<div id="lines"></div><button id="add">＋ 空行を追加</button>
+<footer><strong id="total"></strong> <button id="save">確認して一括公開</button></footer></div>
+<script>
+const $=id=>document.getElementById(id), items={{items|tojson}}, grades={{grades|tojson}}, fields=['name','category','quality_grade','size_class','origin','cost','qty','price'], rows=[];
+function button(parent,t,fn){let b=document.createElement('button');b.textContent=t;b.onclick=fn;parent.append(b);return b}
+// 商品検索
+function search(){
+ let box=$('choices');box.replaceChildren();
+ items.filter(p=>(p.name+' '+p.origin+' '+p.category).includes($('findFlower').value.trim())).slice(0,50).forEach(p=>button(box,'＋ '+[p.name,p.quality_grade,p.size_class,p.origin,'残'+p.stock].join(' '),()=>add(fields.map(k=>p[k]))))
+}
+$('findFlower').oninput=search;search();
+let timer;
+$('bill').onchange=async e=>{
+ let file=e.target.files[0];if(!file)return;
+ $('state').textContent='読み取り中…';
+ clearTimeout(timer);timer=setTimeout(()=>{$('state').textContent='時間がかかっています。写真からのコピー貼り付けもご利用ください。'},60000);
+ try{
+ let img=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,2600/Math.max(img.width,img.height));
+ canvas.width=img.width*scale;canvas.height=img.height*scale;
+ canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);img.close();
+ $('reader').contentWindow.postMessage(canvas.toDataURL('image/png'),'*')
+ }catch(err){$('state').textContent='JPEGかPNGで再試行してください'}
+};
+window.addEventListener('message',e=>{
+ if(e.source!==$('reader').contentWindow)return;
+ clearTimeout(timer);
+ let s=e.data?.result?.trim();
+ if(!s){$('state').textContent='認識できません。写真から文字をコピーして貼り付けてください。';return}
+ $('paste').value+=($('paste').value?'\n':'')+s.split('\n').map(a=>a.trim().replace(/\s+/g,'\t')).join('\n');
+ $('state').textContent='読み取り完了。列順と本数・単価を修正してください。'
+});
+$('recent').onclick=()=>items.slice(0,10).forEach(p=>add(fields.map(k=>p[k])));
+function values(r){return r.inputs.map(x=>x.value.trim())}
+function match(v){return items.find(p=>fields.slice(0,5).every((k,i)=>(p[k]||'')===v[i]))}
+function refresh(){
+ let n=0,sum=0;
+ rows.forEach((r,i)=>{
+ let v=values(r),p=match(v),q=Number(v[6])||0;
+ n+=q;sum+=q*v[5];
+ let photo=p||items.find(a=>a.name===v[0]&&a.category===v[1]&&a.photo?.startsWith('/product-photo/'));
+ r.info.textContent=(i+1)+'　'+(p?'在庫 '+p.stock+' → '+(p.stock+q)+'本　旧売価 '+p.price+'円':'新規 '+q+'本')+(photo?.photo?'　写真あり':'')+(+v[7]<+v[5]?'　⚠ 原価割れ':'');
+ });
+ $('total').textContent=rows.length+'件 ／ '+n+'本 ／ 仕入 '+sum.toLocaleString()+'円';
+}
+function calc(r){if($('rate').reportValidity())r.inputs[7].value=r.inputs[5].value?Math.ceil(+r.inputs[5].value*(100+Number($('rate').value))/100):''}
+function add(v=[]){
+ if(rows.length>=100)return alert('100件までです');
+ if(v[0]&&v[6]===undefined&&v.length===8&&rows.some(r=>values(r).slice(0,5).every((s,i)=>s===(v[i]||'')))&&!v[6])return;
+ let box=document.createElement('article'),r={inputs:[],info:document.createElement('output')};
+ ['商品名','分類','等級','階級','産地','仕入単価','入荷本数','販売単価'].forEach((t,i)=>{
+ let l=document.createElement('label'),g=grades[i-2],x=document.createElement(g?'select':'input');
+ l.textContent=t;
+ if(g){let opts=['',...g[2]];if(v[i]&&!opts.includes(v[i]))opts.push(v[i]);opts.forEach(s=>x.add(new Option(s||'指定なし',s)))}
+ else{x.style.width=i===0?'190px':'114px';if(i===1)x.setAttribute('list','cats');if(i>=5){x.type='number';x.min=1;x.max=10000000}}
+ x.value=v[i]??'';x.required=i<2||i>=5;
+ x.oninput=()=>{if(i===5)calc(r);refresh()};
+ r.inputs.push(x);l.append(x);box.append(l)
+ });
+ button(box,'外す',()=>{rows.splice(rows.indexOf(r),1);box.remove();refresh()}).className='remove';
+ box.append(r.info);$('lines').append(box);rows.push(r);if(!v[7])calc(r);refresh()
+}
+$('add').onclick=()=>add();
+$('calc').onclick=()=>{rows.forEach(calc);refresh()};
+async function send(k,v){
+ let data=new FormData();data.append('csrf',{{csrf|tojson}});data.append('nonce',{{nonce|tojson}});data.append(k,v);
+ let a=await fetch('/admin/bulk',{method:'POST',body:data}),s=await a.text();
+ if(!a.ok)throw Error(s.startsWith('<')?'ログイン状態と入力内容をご確認ください':s);
+ return s
+}
+async function read(k,v){try{let list=JSON.parse(await send(k,v));if(list.length+rows.length>100)throw Error('合計100件までです');list.forEach(a=>add(a))}catch(e){alert(e.message)}}
+$('sheet').onchange=e=>{if(e.target.files.length)read('file',e.target.files[0]);e.target.value=''};
+$('readText').onclick=()=>read('paste',$('paste').value);
+$('save').onclick=async()=>{
+ if(!rows.length)return alert('商品を追加してください');
+ let data=[];
+ for(let r of rows){
+ if(r.inputs.some(x=>!x.reportValidity()))return;
+ let v=values(r),p=match(v);
+ for(let j=0;j<2;j++)if(v[j+2]&&!grades[j][2].includes(v[j+2]))return alert(v[0]+' の等階級を選び直してください');
+ data.push([...v,p?.id??null,p?[p.stock,p.cost,p.price]:null])
+ }
+ if(!confirm($('total').textContent+'\n既存商品は在庫加算・単価更新、新規商品は追加します。公開しますか？'))return;
+ $('save').disabled=true;
+ try{if(await send('batch',JSON.stringify(data))==='ok')location.replace('/admin/products')}
+ catch(e){alert(e.message);$('save').disabled=false}
+};
+</script>"""
+
 if __name__=='__main__':app.run(host='127.0.0.1',port=5000)

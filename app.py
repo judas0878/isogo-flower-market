@@ -544,6 +544,13 @@ def admin_products():
   <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
 </nav>
 <h1>登録済み商品一覧</h1><a class="secondary" href="/admin/bulk">＋ 入荷を一括登録</a>
+<style>
+.quick-markup{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:0;padding:8px 12px;background:#eff7f1;border-radius:8px}
+.quick-markup label{display:grid;gap:3px;margin:0;font-size:14px}
+.quick-markup input[type=number]{width:105px;margin:0}
+.quick-markup button{margin:0}
+.quick-markup output{font-weight:600}
+</style>
 {% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
 <form class="panel admin-product-filters" method="get" action="{{ url_for('admin_products') }}">
   <div><label for="admin-product-search">商品を探す</label>
@@ -577,7 +584,7 @@ def admin_products():
       </div>
     </div>
     <p class="admin-product-value">
-      <span class="admin-product-label">販売単価</span><strong>{{ '{:,}'.format(p.price) }}円</strong>
+      <span class="admin-product-label">販売単価</span><strong id="selling-price-{{p.id}}">{{ '{:,}'.format(p.price) }}円</strong>
     </p>
     <p class="admin-product-value">
       <span class="admin-product-label">在庫</span>
@@ -586,12 +593,79 @@ def admin_products():
     </p>
     <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
        aria-label="{{ p.name }}を編集">編集</a>
+    {% if p.cost > 0 %}
+    <form class="quick-markup" action="{{url_for('update_product_markup', product_id=p.id)}}" method="post">
+      <input name="csrf" type="hidden" value="{{csrf}}">
+      <input name="cost" type="hidden" value="{{p.cost}}">
+      <input name="old_price" type="hidden" value="{{p.price}}">
+      <span>原価 {{'{:,}'.format(p.cost)}}円</span>
+      <label>上乗せ率（％）<input name="rate" type="number" inputmode="decimal" min="0" max="999" step="0.01" placeholder="例 5" required></label>
+      <button type="submit">売価を更新</button>
+      <output aria-live="polite" data-price="selling-price-{{p.id}}"></output>
+    </form>
+    {% endif %}
   </li>
 {% endfor %}
 </ul>
+<script>
+for(const form of document.querySelectorAll('.quick-markup')){
+ const rate=form.elements.rate, button=form.querySelector('button'), status=form.querySelector('output');
+ const yen=price=>Number(price).toLocaleString('ja-JP')+'円';
+ rate.addEventListener('input',()=>{
+  if(!rate.value||!rate.validity.valid){status.textContent='';return}
+  const hundredths=Math.round(Number(rate.value)*100);
+  const price=Math.ceil(Number(form.elements.cost.value)*(10000+hundredths)/10000);
+  status.textContent='新しい売価 '+yen(price);
+ });
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const data=new FormData(form);
+  button.disabled=rate.disabled=true;
+  try{
+   const response=await fetch(form.action,{method:'POST',body:data,headers:{Accept:'application/json'}});
+   const result=await response.json();
+   if(!response.ok)throw Error(result.error);
+   form.elements.old_price.value=result.price;
+   document.getElementById(status.dataset.price).textContent=yen(result.price);
+   status.textContent=yen(result.price)+'に更新しました';
+  }catch(error){
+   status.textContent=error instanceof SyntaxError?'ログイン状態を確認して再度お試しください。':error.message;
+  }finally{button.disabled=rate.disabled=false}
+ });
+}
+</script>
 {% else %}
   <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
 {% endif %}''',title='登録済み商品一覧',products=products,query=query,category=category,categories=categories)
+
+@app.post('/admin/products/<int:product_id>/markup')
+def update_product_markup(product_id):
+ if not session.get('admin'):abort(403)
+ from decimal import Decimal
+ import re
+ raw = request.form.get('rate', '')
+ if not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,2})?', raw) or Decimal(raw) > 999:
+  return jsonify(error='上乗せ率を0〜999％で入力してください。'),400
+ try:
+  cost = int(request.form.get('cost', ''))
+  old_price = int(request.form.get('old_price', ''))
+ except ValueError:
+  return jsonify(error='商品一覧を開き直してください。'),400
+ if cost <= 0 or old_price < 0:
+  return jsonify(error='原価を確認してください。'),400
+ hundredths = int(Decimal(raw)*100)
+ price = (cost*(10000+hundredths)+9999)//10000
+ if price > 10000000:
+  return jsonify(error='販売単価は1,000万円以下にしてください。'),400
+ with db() as c:
+  changed = c.execute('UPDATE products SET price=? WHERE id=? AND cost=? AND price=?',
+                      (price,product_id,cost,old_price))
+  if not changed.rowcount:
+   return jsonify(error='原価または売価が変更されています。一覧を更新してください。'),409
+ if request.accept_mimetypes.best == 'application/json':
+  return jsonify(price=price)
+ flash('販売単価を更新しました。')
+ return redirect(url_for('admin_products'))
 
 @app.get('/admin/products/new')
 @app.get('/admin/products/<int:product_id>/edit')

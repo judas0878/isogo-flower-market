@@ -832,7 +832,7 @@ onmessage=async e=>{
  lib.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
  await new Promise((ok,no)=>{lib.onload=ok;lib.onerror=no;document.head.append(lib)});
  w=await Tesseract.createWorker("jpn+eng",1,{cacheMethod:"none",errorHandler:()=>parent.postMessage({id:e.data.id,error:true},"*")});
- let res=await w.recognize(e.data.image,{}, {text:true,tsv:true});
+ let res=await w.recognize(e.data.image,{tessedit_pageseg_mode:6}, {text:true,tsv:true});
  parent.postMessage({id:e.data.id,result:res.data.text,tsv:res.data.tsv},"*")
  }catch(err){parent.postMessage({id:e.data.id,error:true},"*")}
  finally{if(w)w.terminate()}
@@ -863,6 +863,52 @@ const importedBills=new Set();
 function billAngle(mode,width,height){
  return mode==='auto'?(height>width?-90:0):Number(mode)
 }
+function cleanSlip(canvas){
+ const width=canvas.width,height=canvas.height,ctx=canvas.getContext('2d');
+ const source=ctx.getImageData(0,0,width,height);
+ const blur=document.createElement('canvas');
+ blur.width=width;blur.height=height;
+ const blurContext=blur.getContext('2d');
+ blurContext.filter='blur(10px)';
+ blurContext.drawImage(canvas,0,0);
+ const blurred=blurContext.getImageData(0,0,width,height).data;
+ const ink=new Uint8Array(width*height),lines=new Uint8Array(ink.length);
+ for(let i=0;i<ink.length;i++){
+  const p=i*4,grey=(source.data[p]+source.data[p+1]+source.data[p+2])/3;
+  const background=(blurred[p]+blurred[p+1]+blurred[p+2])/3;
+  ink[i]=grey<background-12?1:0;
+ }
+ function eraseRules(length,count,stride,step,minimum){
+  for(let row=0;row<count;row++){
+   let start=0;
+   const offset=row*step;
+   for(let position=0;position<=length;position++){
+    if(position<length&&ink[offset+position*stride])continue;
+    if(position-start>=minimum){
+     for(let along=start;along<position;along++){
+      for(let side=Math.max(0,row-1);side<=Math.min(count-1,row+1);side++){
+       lines[side*step+along*stride]=1
+      }
+     }
+    }
+    start=position+1;
+   }
+  }
+ }
+ eraseRules(width,height,1,width,Math.max(24,Math.round(width*0.031)));
+ eraseRules(height,width,width,1,Math.max(18,Math.round(height*0.026)));
+ for(let i=0;i<ink.length;i++){
+  const p=i*4,value=ink[i]&&!lines[i]?0:255;
+  source.data[p]=source.data[p+1]=source.data[p+2]=value;
+ }
+ ctx.putImageData(source,0,0);
+ if(width>=2700)return canvas;
+ const large=document.createElement('canvas');
+ const factor=Math.min(2,2900/width);
+ large.width=Math.round(width*factor);large.height=Math.round(height*factor);
+ large.getContext('2d').drawImage(canvas,0,0,large.width,large.height);
+ return large
+}
 async function scanBill(){
  const file=billFile;
  if(!file){$('state').textContent='伝票写真を選んでください。';return}
@@ -890,7 +936,7 @@ async function scanBill(){
    ctx.translate(canvas.width/2,canvas.height/2);
    ctx.rotate(angle*Math.PI/180);
    ctx.drawImage(img,-width/2,-height/2,width,height);
-   $('reader').contentWindow.postMessage({id,image:canvas.toDataURL('image/png')},'*')
+   $('reader').contentWindow.postMessage({id,image:cleanSlip(canvas).toDataURL('image/png')},'*')
   }finally{img.close()}
  }catch(err){
   if(id!==scanId)return;
@@ -909,7 +955,10 @@ $('billPaste').onpaste=e=>{
 $('retryBill').onclick=scanBill;
 function readOtaSlip(tsv){
  const clean=text=>text.normalize('NFKC').replace(/\s+/g,'');
- const integer=text=>/^-?\d+$/.test(text.replace(/[,，]/g,''))?Number(text.replace(/[,，]/g,'')):NaN;
+ const integer=text=>{
+  const normalized=text.replace(/[OＯ]/g,'0').replace(/^[|:;]+|[|:;]+$/g,'').replace(/[,，.]/g,'').replace(/[−–]/g,'-');
+  return /^-?\d+$/.test(normalized)?Number(normalized):NaN
+ };
  const words=(tsv||'').split('\n').map(line=>{
   const [level,,,,,,left,top,width,height,,text]=line.split('\t');
   return {level,x:Number(left)+Number(width)/2,y:Number(top)+Number(height)/2,h:Number(height),text:clean(text||'')};
@@ -955,9 +1004,18 @@ function readOtaSlip(tsv){
   if(/ページ合計/.test(line)){
    expected=integer(cell(band.words,boundaries[6],x[7]+(x[7]-x[6])*0.7));break
   }
-  const sku=cell(band.words,-Infinity,x[0]-(x[1]-x[0])*0.52).match(/[A-Z][0-9O]{5,8}/i)?.[0];
+  const sku=cell(band.words,-Infinity,x[0]-(x[1]-x[0])*0.52).match(/[A-Z][0-9O]{6}/i)?.[0];
   const value=i=>cell(band.words,i===0?x[0]-(x[1]-x[0])*0.52:boundaries[i-1],i===7?x[7]+(x[7]-x[6])*0.7:boundaries[i]);
-  const [count,lots,cost,amount]=[4,5,6,7].map(i=>integer(value(i)));
+  let [count,lots,cost,amount]=[4,5,6,7].map(i=>integer(value(i)));
+  if((!Number.isSafeInteger(count)||!Number.isSafeInteger(lots))&&cost>0&&Number.isSafeInteger(amount)){
+   const combined=(value(4)+value(5)).replace(/[OＯ]/g,'0').replace(/[|:;,.]/g,'');
+   const splits=[];
+   for(let pos=1;pos<combined.length;pos++){
+    const left=integer(combined.slice(0,pos)),right=integer(combined.slice(pos));
+    if(left>0&&right!==0&&left*right*cost===amount)splits.push([left,right])
+   }
+   if(splits.length===1)[count,lots]=splits[0]
+  }
   if(!sku&&[count,lots,cost,amount].filter(Number.isSafeInteger).length<3)continue;
   bodyRows++;
   if(![count,lots,cost,amount].every(Number.isSafeInteger)||count<=0||cost<=0||count*lots*cost!==amount){

@@ -813,20 +813,26 @@ BULK_PAGE=r"""
 <input type="file" id="sheet" accept=".xlsx,.csv,.tsv">
 <details><summary>伝票写真から文字を読み取る（試験版）</summary>
 <p>写真はブラウザ内で処理します。初回は外部から日本語認識用データをダウンロードします。結果を下の欄で上記の列順に整え、数字を確認してください。</p>
-<input id="bill" type="file" accept="image/jpeg,image/png,image/webp"><output id="state"></output>
+<input id="bill" type="file" accept="image/jpeg,image/png,image/webp">
+<label>写真の向き<select id="billRotation">
+<option value="auto">自動（縦長の伝票は左へ90°）</option>
+<option value="0">回転なし</option><option value="-90">左へ90°</option>
+<option value="90">右へ90°</option><option value="180">180°</option>
+</select></label><button id="retryBill">読み取る</button>
+<output id="state" aria-live="polite"></output>
 <iframe hidden sandbox="allow-scripts" id="reader" srcdoc='
 <script>
 onmessage=async e=>{
- if(e.source!==parent)return;
+ if(e.source!==parent||!e.data?.image)return;
  let w;
  try{
  let lib=document.createElement("script");
  lib.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
  await new Promise((ok,no)=>{lib.onload=ok;lib.onerror=no;document.head.append(lib)});
- w=await Tesseract.createWorker("jpn",1,{errorHandler:()=>parent.postMessage({error:true},"*")});
- let res=await w.recognize(e.data);
- parent.postMessage({result:res.data.text},"*")
- }catch(err){parent.postMessage({error:true},"*")}
+ w=await Tesseract.createWorker("jpn+eng",1,{cacheMethod:"none",errorHandler:()=>parent.postMessage({id:e.data.id,error:true},"*")});
+ let res=await w.recognize(e.data.image);
+ parent.postMessage({id:e.data.id,result:res.data.text},"*")
+ }catch(err){parent.postMessage({id:e.data.id,error:true},"*")}
  finally{if(w)w.terminate()}
 }
 </script>'></iframe></details>
@@ -849,21 +855,52 @@ function search(){
  items.filter(p=>(p.name+' '+p.origin+' '+p.category).includes($('findFlower').value.trim())).slice(0,50).forEach(p=>button(box,'＋ '+[p.name,p.quality_grade,p.size_class,p.origin,'残'+p.stock].join(' '),()=>add(fields.map(k=>p[k]))))
 }
 $('findFlower').oninput=search;search();
-let timer;
-$('bill').onchange=async e=>{
- let file=e.target.files[0];if(!file)return;
- $('state').textContent='読み取り中…';
- clearTimeout(timer);timer=setTimeout(()=>{$('state').textContent='時間がかかっています。写真からのコピー貼り付けもご利用ください。'},60000);
- try{
- let img=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,2600/Math.max(img.width,img.height));
- canvas.width=img.width*scale;canvas.height=img.height*scale;
- canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);img.close();
- $('reader').contentWindow.postMessage(canvas.toDataURL('image/png'),'*')
- }catch(err){$('state').textContent='JPEGかPNGで再試行してください'}
-};
-window.addEventListener('message',e=>{
- if(e.source!==$('reader').contentWindow)return;
+let timer,scanId=0;
+function billAngle(mode,width,height){
+ return mode==='auto'?(height>width?-90:0):Number(mode)
+}
+async function scanBill(){
+ const file=$('bill').files[0];
+ if(!file){$('state').textContent='伝票写真を選んでください。';return}
+ const id=++scanId;
+ $('state').textContent='読み取り中… 初回は日本語データの取得に時間がかかります。';
  clearTimeout(timer);
+ timer=setTimeout(()=>{
+  if(id!==scanId)return;
+  scanId++;
+  $('state').textContent='読み取りが時間切れになりました。もう一度「読み取る」を押してください。';
+ },90000);
+ try{
+  const img=await createImageBitmap(file);
+  try{
+   if(id!==scanId)return;
+   const angle=billAngle($('billRotation').value,img.width,img.height);
+   const scale=Math.min(1,3200/Math.max(img.width,img.height));
+   const width=Math.max(1,Math.round(img.width*scale));
+   const height=Math.max(1,Math.round(img.height*scale));
+   const canvas=document.createElement('canvas');
+   const sideways=Math.abs(angle)===90;
+   canvas.width=sideways?height:width;
+   canvas.height=sideways?width:height;
+   const ctx=canvas.getContext('2d');
+   ctx.translate(canvas.width/2,canvas.height/2);
+   ctx.rotate(angle*Math.PI/180);
+   ctx.drawImage(img,-width/2,-height/2,width,height);
+   $('reader').contentWindow.postMessage({id,image:canvas.toDataURL('image/png')},'*')
+  }finally{img.close()}
+ }catch(err){
+  if(id!==scanId)return;
+  clearTimeout(timer);
+  $('state').textContent='写真を開けませんでした。JPEGかPNGを選んでください。';
+ }
+}
+$('bill').onchange=scanBill;
+$('retryBill').onclick=scanBill;
+window.addEventListener('message',e=>{
+ if(e.source!==$('reader').contentWindow||e.data?.id!==scanId)return;
+ clearTimeout(timer);
+ scanId++;
+ if(e.data.error){$('state').textContent='読み取り機能を起動できませんでした。通信を確認して再試行してください。';return}
  let s=e.data?.result?.trim();
  if(!s){$('state').textContent='認識できません。写真から文字をコピーして貼り付けてください。';return}
  $('paste').value+=($('paste').value?'\n':'')+s.split('\n').map(a=>a.trim().replace(/\s+/g,'\t')).join('\n');

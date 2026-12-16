@@ -811,8 +811,10 @@ BULK_PAGE=r"""
 <section><details><summary>Excel・CSV・伝票の文字から取り込む</summary>
 <p>左から 商品名、分類、等級、階級、産地、仕入単価、入荷本数、販売単価（省略可）。1回100件まで。Excelは選択中のシートを使用します。</p>
 <input type="file" id="sheet" accept=".xlsx,.csv,.tsv">
-<details><summary>伝票写真から文字を読み取る（試験版）</summary>
-<p>写真はブラウザ内で処理します。初回は外部から日本語認識用データをダウンロードします。結果を下の欄で上記の列順に整え、数字を確認してください。</p>
+</details></section>
+<section><h2>大田花きの伝票写真から一括入力</h2>
+<p>写真を選ぶか、下の欄に貼り付けると、品名・分類・等階級・産地・仕入単価・入荷数量を取り込みます。</p>
+<textarea id="billPaste" rows="2" aria-label="伝票写真の貼り付け" placeholder="ここに伝票写真を貼り付け"></textarea>
 <input id="bill" type="file" accept="image/jpeg,image/png,image/webp">
 <label>写真の向き<select id="billRotation">
 <option value="auto">自動（縦長の伝票は左へ90°）</option>
@@ -830,12 +832,13 @@ onmessage=async e=>{
  lib.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
  await new Promise((ok,no)=>{lib.onload=ok;lib.onerror=no;document.head.append(lib)});
  w=await Tesseract.createWorker("jpn+eng",1,{cacheMethod:"none",errorHandler:()=>parent.postMessage({id:e.data.id,error:true},"*")});
- let res=await w.recognize(e.data.image);
- parent.postMessage({id:e.data.id,result:res.data.text},"*")
+ let res=await w.recognize(e.data.image,{}, {text:true,tsv:true});
+ parent.postMessage({id:e.data.id,result:res.data.text,tsv:res.data.tsv},"*")
  }catch(err){parent.postMessage({id:e.data.id,error:true},"*")}
  finally{if(w)w.terminate()}
 }
-</script>'></iframe></details>
+</script>'></iframe></section>
+<section><details><summary>表の文字を貼り付ける</summary>
 <p>Excelのセルやスマホの写真からコピーした文字を、下の例のようにタブかカンマで区切って貼り付けられます。</p>
 <textarea id="paste" rows="4" placeholder="白菊,菊,秀,2L,愛知,80,200"></textarea>
 <button id="readText">貼り付けた内容を追加</button></details></section>
@@ -855,12 +858,13 @@ function search(){
  items.filter(p=>(p.name+' '+p.origin+' '+p.category).includes($('findFlower').value.trim())).slice(0,50).forEach(p=>button(box,'＋ '+[p.name,p.quality_grade,p.size_class,p.origin,'残'+p.stock].join(' '),()=>add(fields.map(k=>p[k]))))
 }
 $('findFlower').oninput=search;search();
-let timer,scanId=0;
+let timer,scanId=0,billFile;
+const importedBills=new Set();
 function billAngle(mode,width,height){
  return mode==='auto'?(height>width?-90:0):Number(mode)
 }
 async function scanBill(){
- const file=$('bill').files[0];
+ const file=billFile;
  if(!file){$('state').textContent='伝票写真を選んでください。';return}
  const id=++scanId;
  $('state').textContent='読み取り中… 初回は日本語データの取得に時間がかかります。';
@@ -894,17 +898,123 @@ async function scanBill(){
   $('state').textContent='写真を開けませんでした。JPEGかPNGを選んでください。';
  }
 }
-$('bill').onchange=scanBill;
+$('bill').onchange=()=>{
+ billFile=$('bill').files[0];scanBill()
+};
+$('billPaste').onpaste=e=>{
+ const picture=Array.from(e.clipboardData?.items||[]).find(item=>item.kind==='file'&&item.type.startsWith('image/'));
+ if(!picture)return;
+ e.preventDefault();billFile=picture.getAsFile();scanBill()
+};
 $('retryBill').onclick=scanBill;
+function readOtaSlip(tsv){
+ const clean=text=>text.normalize('NFKC').replace(/\s+/g,'');
+ const integer=text=>/^-?\d+$/.test(text.replace(/[,，]/g,''))?Number(text.replace(/[,，]/g,'')):NaN;
+ const words=(tsv||'').split('\n').map(line=>{
+  const [level,,,,,,left,top,width,height,,text]=line.split('\t');
+  return {level,x:Number(left)+Number(width)/2,y:Number(top)+Number(height)/2,h:Number(height),text:clean(text||'')};
+ }).filter(word=>word.level==='5'&&word.text&&word.h>0);
+ if(!words.length)return {products:[],issues:[],error:'伝票の文字位置を読み取れませんでした。'};
+ const height=words.map(w=>w.h).sort((a,b)=>a-b)[Math.floor(words.length/2)];
+ const bands=[];
+ for(const word of words.sort((a,b)=>a.y-b.y)){
+  const last=bands.at(-1);
+  if(last&&word.y-last.y<height*0.65)last.words.push(word);
+  else bands.push({y:word.y,words:[word]});
+ }
+ for(const band of bands)band.words.sort((a,b)=>a.x-b.x);
+ const labels=['品目','色','品名','等階級','入数','口数','単価','金額','産地名'];
+ function locate(words){
+  let cursor=0;
+  return labels.map(label=>{
+   for(let i=cursor;i<words.length;i++){
+    let phrase='';
+    for(let j=i;j<Math.min(i+5,words.length);j++){
+     phrase+=words[j].text;
+     if(phrase===label||(label==='産地名'&&phrase==='産地')){
+      cursor=j+1;return (words[i].x+words[j].x)/2;
+     }
+     if(!label.startsWith(phrase))break;
+    }
+   }
+   return null;
+  })
+ }
+ const header=bands.find(b=>locate(b.words).every(x=>x!==null));
+ if(!header)return {products:[],issues:[],error:'大田花きの明細の見出しを確認できませんでした。表全体を入れて撮り直してください。'};
+ const x=locate(header.words);
+ const boundaries=x.slice(1).map((right,i)=>x[i]+(right-x[i])*(i>=4&&i<=6?0.65:0.5));
+ const originLeft=x[8]-(x[7]-x[6])*0.65;
+ const originRight=x[8]+(x[7]-x[6])*1.25;
+ const gradeOptions=grades[0][2],sizeOptions=grades[1][2];
+ const products=new Map(),issues=[];
+ let bodyRows=0,returns=0,net=0,expected=null;
+ function cell(words,min,max){return words.filter(w=>w.x>=min&&w.x<max).map(w=>w.text).join('')}
+ for(const band of bands.filter(b=>b.y>header.y+height*0.6)){
+  const line=band.words.map(w=>w.text).join('');
+  if(/ページ合計/.test(line)){
+   expected=integer(cell(band.words,boundaries[6],x[7]+(x[7]-x[6])*0.7));break
+  }
+  const sku=cell(band.words,-Infinity,x[0]-(x[1]-x[0])*0.52).match(/[A-Z][0-9O]{5,8}/i)?.[0];
+  const value=i=>cell(band.words,i===0?x[0]-(x[1]-x[0])*0.52:boundaries[i-1],i===7?x[7]+(x[7]-x[6])*0.7:boundaries[i]);
+  const [count,lots,cost,amount]=[4,5,6,7].map(i=>integer(value(i)));
+  if(!sku&&[count,lots,cost,amount].filter(Number.isSafeInteger).length<3)continue;
+  bodyRows++;
+  if(![count,lots,cost,amount].every(Number.isSafeInteger)||count<=0||cost<=0||count*lots*cost!==amount){
+   issues.push((sku||'明細'+bodyRows)+' 数量・単価・金額を照合できません');continue
+  }
+  net+=amount;
+  if(lots<0){returns++;continue}
+  let category=value(0).replace(/^\d*[A-Z][0-9O]{5,8}/i,'');
+  const cultivar=value(2);
+  const spec=value(3);
+  const origin=cell(band.words,originLeft,originRight).replace(/^\d+/, '');
+  if(!category||!origin||lots===0||count*lots>10000000||cost>10000000){
+   issues.push((sku||'明細'+bodyRows)+' 品目または産地を確認できません');continue
+  }
+  if(/ファレノ|胡蝶蘭/.test(category))category='胡蝶蘭';
+  if(cultivar==='裏白')category='葉物';
+  const grade=gradeOptions.find(option=>spec.startsWith(option))||'';
+  const sizeText=spec.slice(grade.length).replace(/^(\d+)CM/i,'$1cm').replace(/^1M/i,'100cm');
+  const lengths=sizeText.match(/^(\d{2,3})\b/);
+  const size=sizeOptions.find(option=>sizeText.toLowerCase().startsWith(option.toLowerCase()))||
+   (lengths&&sizeOptions.includes(lengths[1]+'cm')?lengths[1]+'cm':'');
+  const detail=spec&&!size&&spec!==grade?'（'+spec+'）':'';
+  const descriptiveColor=value(1);
+  const name=[category,cultivar,descriptiveColor].filter(Boolean).filter((part,index,all)=>all.indexOf(part)===index).join(' ')+detail;
+  const row=[name,category,grade,size,origin,String(cost),String(count*lots)];
+  const key=JSON.stringify(row.slice(0,5));
+  const previous=products.get(key);
+  if(previous&&previous[5]!==row[5]){
+   issues.push((sku||'明細'+bodyRows)+' 同じ商品に異なる仕入単価があります');continue
+  }
+  if(previous)previous[6]=String(Number(previous[6])+Number(row[6]));
+  else products.set(key,row)
+ }
+ if(Number.isSafeInteger(expected)&&expected!==net)issues.push('ページ合計と読み取った金額の合計が一致しません');
+ if(!Number.isSafeInteger(expected))issues.push('ページ合計を読み取れませんでした。明細の件数を照合してください');
+ return {products:[...products.values()],issues,returns}
+}
 window.addEventListener('message',e=>{
  if(e.source!==$('reader').contentWindow||e.data?.id!==scanId)return;
  clearTimeout(timer);
  scanId++;
  if(e.data.error){$('state').textContent='読み取り機能を起動できませんでした。通信を確認して再試行してください。';return}
- let s=e.data?.result?.trim();
- if(!s){$('state').textContent='認識できません。写真から文字をコピーして貼り付けてください。';return}
- $('paste').value+=($('paste').value?'\n':'')+s.split('\n').map(a=>a.trim().replace(/\s+/g,'\t')).join('\n');
- $('state').textContent='読み取り完了。列順と本数・単価を修正してください。'
+ const result=readOtaSlip(e.data.tsv);
+ if(!result.products.length){
+  $('state').textContent=result.error||('商品行を取り込めませんでした。'+result.issues.join('／'));return
+ }
+ const key=JSON.stringify(result.products);
+ if(importedBills.has(key)){$('state').textContent='この伝票は入力済みです。';return}
+ const fresh=result.products.filter(row=>!rows.some(existing=>values(existing).slice(0,5).every((field,i)=>field===row[i])));
+ if(rows.length+fresh.length>100){$('state').textContent='一括登録は合計100商品までです。';return}
+ if(fresh.length<result.products.length)result.issues.push((result.products.length-fresh.length)+'件は同じ商品が入力済みです。在庫数を照合してください');
+ fresh.forEach(row=>add(row));
+ importedBills.add(key);
+ const notice=[fresh.length+'商品を自動入力しました'];
+ if(result.returns)notice.push('返品'+result.returns+'行を除外');
+ if(result.issues.length)notice.push('要確認 '+result.issues.join('／'));
+ $('state').textContent=notice.join('。')+'。数量・売価を確認して一括公開してください。';
 });
 $('recent').onclick=()=>items.slice(0,10).forEach(p=>add(fields.map(k=>p[k])));
 function values(r){return r.inputs.map(x=>x.value.trim())}

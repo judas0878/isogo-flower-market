@@ -832,8 +832,9 @@ onmessage=async e=>{
  lib.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
  await new Promise((ok,no)=>{lib.onload=ok;lib.onerror=no;document.head.append(lib)});
  w=await Tesseract.createWorker("jpn+eng",1,{cacheMethod:"none",errorHandler:()=>parent.postMessage({id:e.data.id,error:true},"*")});
- let res=await w.recognize(e.data.image,{tessedit_pageseg_mode:6}, {text:true,tsv:true});
- parent.postMessage({id:e.data.id,result:res.data.text,tsv:res.data.tsv},"*")
+ const headers=await w.recognize(e.data.original,{tessedit_pageseg_mode:3},{tsv:true});
+ const body=await w.recognize(e.data.image,{tessedit_pageseg_mode:6},{tsv:true});
+ parent.postMessage({id:e.data.id,headerTsv:headers.data.tsv,tsv:body.data.tsv,scale:e.data.scale},"*")
  }catch(err){parent.postMessage({id:e.data.id,error:true},"*")}
  finally{if(w)w.terminate()}
 }
@@ -936,7 +937,9 @@ async function scanBill(){
    ctx.translate(canvas.width/2,canvas.height/2);
    ctx.rotate(angle*Math.PI/180);
    ctx.drawImage(img,-width/2,-height/2,width,height);
-   $('reader').contentWindow.postMessage({id,image:cleanSlip(canvas).toDataURL('image/png')},'*')
+   const original=canvas.toDataURL('image/png');
+   const processed=cleanSlip(canvas);
+   $('reader').contentWindow.postMessage({id,original,image:processed.toDataURL('image/png'),scale:processed.width/canvas.width},'*')
   }finally{img.close()}
  }catch(err){
   if(id!==scanId)return;
@@ -953,18 +956,19 @@ $('billPaste').onpaste=e=>{
  e.preventDefault();billFile=picture.getAsFile();scanBill()
 };
 $('retryBill').onclick=scanBill;
-function readOtaSlip(tsv){
+function readOtaSlip(tsv,headerTsv,scale=1){
  const clean=text=>text.normalize('NFKC').replace(/\s+/g,'');
  const integer=text=>{
   const normalized=text.replace(/[OＯ]/g,'0').replace(/^[|:;]+|[|:;]+$/g,'').replace(/[,，.]/g,'').replace(/[−–]/g,'-');
   return /^-?\d+$/.test(normalized)?Number(normalized):NaN
  };
- const words=(tsv||'').split('\n').map(line=>{
+ function wordBoxes(data,ratio){
+ return (data||'').split('\n').map(line=>{
   const [level,,,,,,left,top,width,height,,text]=line.split('\t');
-  return {level,x:Number(left)+Number(width)/2,y:Number(top)+Number(height)/2,h:Number(height),text:clean(text||'')};
+  return {level,x:(Number(left)+Number(width)/2)/ratio,y:(Number(top)+Number(height)/2)/ratio,h:Number(height)/ratio,text:clean(text||'')};
  }).filter(word=>word.level==='5'&&word.text&&word.h>0);
- if(!words.length)return {products:[],issues:[],error:'伝票の文字位置を読み取れませんでした。'};
- const height=words.map(w=>w.h).sort((a,b)=>a-b)[Math.floor(words.length/2)];
+ }
+ function group(words,height){
  const bands=[];
  for(const word of words.sort((a,b)=>a.y-b.y)){
   const last=bands.at(-1);
@@ -972,6 +976,12 @@ function readOtaSlip(tsv){
   else bands.push({y:word.y,words:[word]});
  }
  for(const band of bands)band.words.sort((a,b)=>a.x-b.x);
+ return bands
+ }
+ const words=wordBoxes(tsv,scale);
+ if(!words.length)return {products:[],issues:[],error:'伝票の文字位置を読み取れませんでした。'};
+ const height=words.map(w=>w.h).sort((a,b)=>a-b)[Math.floor(words.length/2)];
+ const bands=group(words,height);
  const labels=['品目','色','品名','等階級','入数','口数','単価','金額','産地名'];
  function locate(words){
   let cursor=0;
@@ -989,7 +999,7 @@ function readOtaSlip(tsv){
    return null;
   })
  }
- const header=bands.find(b=>locate(b.words).every(x=>x!==null));
+ const header=[...group(wordBoxes(headerTsv,1),height),...bands].find(b=>locate(b.words).every(x=>x!==null));
  if(!header)return {products:[],issues:[],error:'大田花きの明細の見出しを確認できませんでした。表全体を入れて撮り直してください。'};
  const x=locate(header.words);
  const boundaries=x.slice(1).map((right,i)=>x[i]+(right-x[i])*(i>=4&&i<=6?0.65:0.5));
@@ -1058,7 +1068,7 @@ window.addEventListener('message',e=>{
  clearTimeout(timer);
  scanId++;
  if(e.data.error){$('state').textContent='読み取り機能を起動できませんでした。通信を確認して再試行してください。';return}
- const result=readOtaSlip(e.data.tsv);
+ const result=readOtaSlip(e.data.tsv,e.data.headerTsv,e.data.scale);
  if(!result.products.length){
   $('state').textContent=result.error||('商品行を取り込めませんでした。'+result.issues.join('／'));return
  }

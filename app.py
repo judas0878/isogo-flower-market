@@ -806,7 +806,7 @@ BULK_PAGE=r"""
 #bulk .product-name{grid-column:1/-1}
 #bulk .product-prices{background:#eff7f1;border-radius:10px;padding:10px}
 #bulk .product-actions{display:flex;justify-content:flex-end;margin-top:8px}
-@media(max-width:520px){#bulk .product-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#bulk article{padding:12px}}
+@media(max-width:520px){ #bulk .product-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#bulk article{padding:12px}}
 #bulk label{display:inline-flex;flex-direction:column;font-size:15px;margin:3px}
 #bulk output{display:block;font-weight:bold;color:#12644d}
 #bulk .remove{background:#854833;color:white}

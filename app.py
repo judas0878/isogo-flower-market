@@ -114,17 +114,28 @@ def guard():
 def token(): return '<input type="hidden" name="csrf" value="'+session['csrf']+'">'
 QUANTITY_CONTROLS = """
 <style>
-.quantity-editor{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0}
-.quantity-editor input[type=number]{width:92px;margin:0;text-align:center;font-size:16px}
+.quantity-editor{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:8px 0}
+.quantity-editor label{display:grid;gap:4px;margin:0;width:fit-content;font-weight:600}
+.quantity-stepper{display:grid;grid-template-columns:44px 44px minmax(54px,85px) 44px 44px;gap:4px;align-items:stretch;max-width:100%}
+.quantity-editor input[type=number]{width:100%;min-width:0;box-sizing:border-box;margin:0;text-align:center;font-size:18px;font-weight:700}
 .quantity-editor button{margin:0;min-height:44px;min-width:44px}
+.quantity-stepper button{width:44px;padding:0;font-size:15px}
+.quantity-editor .quantity-save{min-width:60px}
 .admin-product-stock-editor{grid-column:1/-1}
 </style>
-{% macro quantity_controls(amount, minimum, label) %}
+{% macro quantity_controls(amount, minimum, label, field_id) %}
  <input type="hidden" name="previous" value="{{amount}}">
- <button type="button" class="secondary" aria-label="{{label}}を1本減らす" onclick="this.form.elements.quantity.stepDown()">−</button>
- <input type="number" name="quantity" min="{{minimum}}" max="10000000" step="1" value="{{amount}}" inputmode="numeric" aria-label="{{label}}" required>
- <button type="button" class="secondary" aria-label="{{label}}を1本増やす" onclick="this.form.elements.quantity.stepUp()">＋</button>
- <button type="submit">{{label}}を保存</button>
+ <div>
+  <label for="{{field_id}}">{{label}}</label>
+  <div class="quantity-stepper">
+   <button type="button" class="secondary" aria-label="{{label}}を10本減らす" onclick="const n=this.form.elements.quantity;n.value=Math.max(Number(n.min),Number(n.value||n.min)-10)">−10</button>
+   <button type="button" class="secondary" aria-label="{{label}}を1本減らす" onclick="this.form.elements.quantity.stepDown()">−1</button>
+   <input type="number" id="{{field_id}}" name="quantity" min="{{minimum}}" max="10000000" step="1" value="{{amount}}" inputmode="numeric" aria-label="{{label}}" required>
+   <button type="button" class="secondary" aria-label="{{label}}を1本増やす" onclick="this.form.elements.quantity.stepUp()">＋1</button>
+   <button type="button" class="secondary" aria-label="{{label}}を10本増やす" onclick="const n=this.form.elements.quantity;n.value=Math.min(Number(n.max),Number(n.value||n.min)+10)">＋10</button>
+  </div>
+ </div>
+ <button type="submit" class="quantity-save" aria-label="{{label}}を保存">保存</button>
 {% endmacro %}
 """
 
@@ -426,7 +437,7 @@ def admin():
   <form class="quantity-editor" method="post" action="{{url_for('update_order_quantity', order_id=o.id)}}">
    <input type="hidden" name="csrf" value="{{csrf}}">
    <input type="hidden" name="customer" value="{{query}}">
-   {{ quantity_controls(o.qty, 1, '注文本数') }}
+   {{ quantity_controls(o.qty, 1, '注文本数', 'order-qty-' ~ o.id) }}
   </form>
   {% endif %}
   </div>
@@ -678,7 +689,7 @@ def admin_products():
       <input type="hidden" name="csrf" value="{{csrf}}">
       <input type="hidden" name="q" value="{{query}}">
       <input type="hidden" name="category" value="{{category}}">
-      {{ quantity_controls(p.stock, 0, '在庫本数') }}
+      {{ quantity_controls(p.stock, 0, '在庫本数', 'stock-qty-' ~ p.id) }}
     </form>
     {% if p.cost > 0 %}
     <form class="quick-markup" action="{{url_for('update_product_markup', product_id=p.id)}}" method="post">

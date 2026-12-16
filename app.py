@@ -96,7 +96,7 @@ with db() as c:
   c.execute('INSERT OR IGNORE INTO products(id,name,cost,price,stock) VALUES(1,"白菊",90,100,500)')
 with db() as c:
  c.execute('BEGIN IMMEDIATE')
- for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''", 'quality_grade':"TEXT NOT NULL DEFAULT ''", 'size_class':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""','receipt':'TEXT'})]:
+ for table,cols in [('products',{'origin':'TEXT DEFAULT ""','spec':'TEXT DEFAULT ""','photo':'TEXT DEFAULT ""','category':"TEXT NOT NULL DEFAULT ''", 'quality_grade':"TEXT NOT NULL DEFAULT ''", 'size_class':"TEXT NOT NULL DEFAULT ''"}),('orders',{'delivery':'TEXT DEFAULT ""','batch':'TEXT DEFAULT ""','note':'TEXT DEFAULT ""','receipt':'TEXT','product_id':'INTEGER'})]:
   existing={r['name'] for r in c.execute('PRAGMA table_info('+table+')')}
   for k,v in cols.items():
    if k not in existing:c.execute('ALTER TABLE '+table+' ADD COLUMN '+k+' '+v)
@@ -112,6 +112,22 @@ def guard():
  if 'csrf' not in session: session['csrf']=secrets.token_hex(24)
  if request.method=='POST' and not hmac.compare_digest(session['csrf'],request.form.get('csrf','')): abort(403)
 def token(): return '<input type="hidden" name="csrf" value="'+session['csrf']+'">'
+QUANTITY_CONTROLS = """
+<style>
+.quantity-editor{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0}
+.quantity-editor input[type=number]{width:92px;margin:0;text-align:center;font-size:16px}
+.quantity-editor button{margin:0;min-height:44px;min-width:44px}
+.admin-product-stock-editor{grid-column:1/-1}
+</style>
+{% macro quantity_controls(amount, minimum, label) %}
+ <input type="hidden" name="previous" value="{{amount}}">
+ <button type="button" class="secondary" aria-label="{{label}}を1本減らす" onclick="this.form.elements.quantity.stepDown()">−</button>
+ <input type="number" name="quantity" min="{{minimum}}" max="10000000" step="1" value="{{amount}}" inputmode="numeric" aria-label="{{label}}" required>
+ <button type="button" class="secondary" aria-label="{{label}}を1本増やす" onclick="this.form.elements.quantity.stepUp()">＋</button>
+ <button type="submit">{{label}}を保存</button>
+{% endmacro %}
+"""
+
 def page(body, **kw):
  return render_template_string("""<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -280,7 +296,7 @@ def confirm():
    receipt = f'{minute}-{sequence:02d}'
   for p,q in items:
    c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
-   c.execute('INSERT INTO orders(member,product,qty,price,cost,method,delivery,batch,note,receipt) VALUES(?,?,?,?,?,?,?,?,?,?)',(m['id'],p['name'],q,p['price'],p['cost'],method,delivery.isoformat(),batch,note,receipt))
+   c.execute('INSERT INTO orders(member,product,qty,price,cost,method,delivery,batch,note,receipt,product_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(m['id'],p['name'],q,p['price'],p['cost'],method,delivery.isoformat(),batch,note,receipt,p['id']))
  if session.get('admin'):
   return redirect('/admin')
  flash(f'ご注文を受け付けました。受付番号 {receipt}')
@@ -359,7 +375,8 @@ def admin():
    receipt_key = (order['receipt'] or order['batch'] or order['id'],
                   order['delivery'], order['method'], order['note'])
    receipts.setdefault(receipt_key, []).append(order)
-  return page('''<h3>市場管理</h3><a href="/admin/bulk">入荷を一括登録</a><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>日別の注文履歴</h2>
+  return page(QUANTITY_CONTROLS+'''<h3>市場管理</h3><a href="/admin/bulk">入荷を一括登録</a><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>日別の注文履歴</h2>
+{% for message in get_flashed_messages() %}<p class="notice" role="status">{{message}}</p>{% endfor %}
 <p>受付日（日本時間）の新しい順に表示します。</p>
 <form class="order-customer-search" method="get" action="{{ url_for('admin') }}">
  <div>
@@ -370,7 +387,7 @@ def admin():
  {% if query %}<a href="{{ url_for('admin') }}">絞り込み解除</a>{% endif %}
 </form>
 {% for day, customers in orders_by_day.items() %}
-<details class="panel"{% if loop.first or query %} open{% endif %}>
+<details class="panel"{% if loop.first or query or (day or 'unknown') == request.args.get('day') %} open{% endif %}>
  <summary><strong>{{ day or '受付日不明' }}</strong></summary>
 {% for member, receipts in customers.items() %}
 {% set customer_name = (receipts.values()|first)[0].customer_name %}
@@ -393,6 +410,7 @@ def admin():
    {% if order.note %}<div><dt>備考</dt><dd>{{ order.note }}</dd></div>{% endif %}
   </dl>
   {% for o in items %}
+  <div id="order-line-{{o.id}}">
   <form class="admin-order" method="post" action="{{ url_for('status') }}">
    <input type="hidden" name="csrf" value="{{ csrf }}">
    <input type="hidden" name="id" value="{{ o.id }}">
@@ -404,6 +422,14 @@ def admin():
    </div>
    {% if o.status != '完了' %}<button>次の処理へ</button>{% endif %}
   </form>
+  {% if o.status != '取消' %}
+  <form class="quantity-editor" method="post" action="{{url_for('update_order_quantity', order_id=o.id)}}">
+   <input type="hidden" name="csrf" value="{{csrf}}">
+   <input type="hidden" name="customer" value="{{query}}">
+   {{ quantity_controls(o.qty, 1, '注文本数') }}
+  </form>
+  {% endif %}
+  </div>
   {% endfor %}
  </div>
  {% endfor %}
@@ -494,6 +520,52 @@ def change_admin_password():
  flash('管理パスワードを変更しました。新しいパスワードでログインしてください。')
  return redirect(url_for('admin'))
 
+def read_quantity_fields(minimum):
+ try:
+  quantity = int(request.form.get('quantity', ''))
+  previous = int(request.form.get('previous', ''))
+ except ValueError:
+  return None
+ if minimum <= quantity <= 10000000 and previous >= minimum:
+  return quantity, previous
+ return None
+
+@app.post('/admin/orders/<int:order_id>/quantity')
+def update_order_quantity(order_id):
+ if not session.get('admin'):abort(403)
+ fields = read_quantity_fields(1)
+ customer = request.form.get('customer', '')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  order = c.execute("SELECT *, date(created, '+9 hours') AS received_day FROM orders WHERE id=?", (order_id,)).fetchone()
+  if order is None:abort(404)
+  back = url_for('admin', customer=customer, day=order['received_day'] or 'unknown', _anchor=f'order-line-{order_id}')
+  if fields is None:
+   flash('注文本数を1以上の整数で入力してください。')
+   return redirect(back)
+  quantity, previous = fields
+  if order['qty'] != previous or order['status'] == '取消':
+   flash('注文の内容が変更されています。現在の本数と状態を確認してください。')
+   return redirect(back)
+  difference = quantity - previous
+  if not difference:
+   return redirect(back)
+  if order['product_id'] is not None:
+   products = c.execute('SELECT id FROM products WHERE id=?', (order['product_id'],)).fetchall()
+  else:
+   products = c.execute('SELECT id FROM products WHERE name=? LIMIT 2', (order['product'],)).fetchall()
+  if len(products) != 1:
+   flash('注文と在庫の商品を特定できないため、本数を変更できません。')
+   return redirect(back)
+  product_id = products[0]['id']
+  changed = c.execute('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?', (difference, product_id, max(difference, 0)))
+  if not changed.rowcount:
+   flash('在庫が足りないため、注文本数を増やせません。')
+   return redirect(back)
+  c.execute('UPDATE orders SET qty=?, product_id=? WHERE id=?', (quantity, product_id, order_id))
+ flash('注文本数を更新しました。')
+ return redirect(back)
+
 @app.post('/status')
 def status():
  if not session.get('admin'):abort(403)
@@ -548,7 +620,7 @@ def admin_products():
   needle = query.casefold()
   products = [p for p in products
               if any(needle in (p[field] or '').casefold() for field in ('name', 'origin', 'quality_grade', 'size_class'))]
- return page('''<nav class="account" aria-label="商品管理">
+ return page(QUANTITY_CONTROLS+'''<nav class="account" aria-label="商品管理">
   <a href="{{ url_for('admin') }}">管理画面へ戻る</a>
   <a class="secondary" href="{{ url_for('admin_product_form') }}">＋ 新しい商品を登録</a>
 </nav>
@@ -602,6 +674,12 @@ def admin_products():
     </p>
     <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
        aria-label="{{ p.name }}を編集">編集</a>
+    <form class="quantity-editor admin-product-stock-editor" method="post" id="stock-{{p.id}}" action="{{url_for('update_product_stock', product_id=p.id)}}">
+      <input type="hidden" name="csrf" value="{{csrf}}">
+      <input type="hidden" name="q" value="{{query}}">
+      <input type="hidden" name="category" value="{{category}}">
+      {{ quantity_controls(p.stock, 0, '在庫本数') }}
+    </form>
     {% if p.cost > 0 %}
     <form class="quick-markup" action="{{url_for('update_product_markup', product_id=p.id)}}" method="post">
       <input name="csrf" type="hidden" value="{{csrf}}">
@@ -646,6 +724,20 @@ for(const form of document.querySelectorAll('.quick-markup')){
 {% else %}
   <p>{{ '条件に合う商品がありません。' if query or category else '登録済みの商品はありません。' }}</p>
 {% endif %}''',title='登録済み商品一覧',products=products,query=query,category=category,categories=categories)
+
+@app.post('/admin/products/<int:product_id>/stock')
+def update_product_stock(product_id):
+ if not session.get('admin'):abort(403)
+ back = url_for('admin_products', q=request.form.get('q', ''), category=request.form.get('category', ''), _anchor=f'stock-{product_id}')
+ fields = read_quantity_fields(0)
+ if fields is None:
+  flash('在庫本数を0以上の整数で入力してください。')
+  return redirect(back)
+ quantity, previous = fields
+ with db() as c:
+  changed = c.execute('UPDATE products SET stock=? WHERE id=? AND stock=?', (quantity, product_id, previous))
+ flash('在庫本数を更新しました。' if changed.rowcount else '在庫が変更されています。現在の本数を確認してください。')
+ return redirect(back)
 
 @app.post('/admin/products/<int:product_id>/markup')
 def update_product_markup(product_id):

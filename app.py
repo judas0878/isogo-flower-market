@@ -341,22 +341,26 @@ def admin():
 </form>""", title='管理者ログイン')
  query = request.args.get('customer', '').strip()
  with db() as c:
-  orders = c.execute("""SELECT o.*, m.name AS customer_name, coalesce(o.qty * o.price, 0) AS line_total
+  orders = c.execute("""SELECT o.*, m.name AS customer_name,
+                               date(o.created, '+9 hours') AS received_day,
+                               coalesce(o.qty * o.price, 0) AS line_total
                         FROM orders o LEFT JOIN members m ON m.id=o.member
-                        ORDER BY o.id DESC""").fetchall()
+                        ORDER BY received_day DESC, o.id DESC""").fetchall()
   if query:
    needle = query.casefold()
    orders = [order for order in orders
              if needle in (order['customer_name'] or '').casefold()
              or needle in (order['member'] or '').casefold()]
-  orders_by_customer = {}
+  orders_by_day = {}
   for order in orders:
-   receipts = orders_by_customer.setdefault(order['member'] or None, {})
+   customers = orders_by_day.setdefault(order['received_day'], {})
+   receipts = customers.setdefault(order['member'] or None, {})
    # Legacy orders use a batch token. Keep unlinked records separate.
    receipt_key = (order['receipt'] or order['batch'] or order['id'],
                   order['delivery'], order['method'], order['note'])
    receipts.setdefault(receipt_key, []).append(order)
-  return page('''<h3>市場管理</h3><a href="/admin/bulk">入荷を一括登録</a><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>注文者別の注文一覧</h2>
+  return page('''<h3>市場管理</h3><a href="/admin/bulk">入荷を一括登録</a><p><a class="secondary" href="{{url_for('admin_products')}}">登録済み商品一覧</a> <a class="secondary" href="{{url_for('admin_product_form')}}">新しい商品を登録</a> <a class="secondary" href="{{url_for('admin_members')}}">会員登録</a> <a class="secondary" href="{{url_for('change_admin_password')}}">管理パスワード変更</a></p><p><a href="/phone">電話注文入力</a> ｜ <a href="/packing">納品日別仕分け</a></p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button>ログアウト</button></form><section aria-label="受注額と商品粗利"><p>累計受注額 <strong>{{ '{:,}'.format(sales) }}円</strong> ／ 累計商品粗利 <strong>{{ '{:,}'.format(gross) }}円</strong></p><a class="secondary" href="{{url_for('admin_daily_sales')}}">日別の受注額・粗利を見る</a></section><h2>日別の注文履歴</h2>
+<p>受付日（日本時間）の新しい順に表示します。</p>
 <form class="order-customer-search" method="get" action="{{ url_for('admin') }}">
  <div>
   <label for="customer-search">注文者を探す</label>
@@ -365,7 +369,10 @@ def admin():
  <button>検索</button>
  {% if query %}<a href="{{ url_for('admin') }}">絞り込み解除</a>{% endif %}
 </form>
-{% for member, receipts in orders_by_customer.items() %}
+{% for day, customers in orders_by_day.items() %}
+<details class="panel"{% if loop.first or query %} open{% endif %}>
+ <summary><strong>{{ day or '受付日不明' }}</strong></summary>
+{% for member, receipts in customers.items() %}
 {% set customer_name = (receipts.values()|first)[0].customer_name %}
 <details class="admin-order-group" open>
  <summary>
@@ -401,9 +408,11 @@ def admin():
  </div>
  {% endfor %}
 </details>
+{% endfor %}
+</details>
 {% else %}
 <p class="panel">{{ '該当する注文がありません。' if query else 'まだ注文がありません。' }}</p>
-{% endfor %}''',orders_by_customer=orders_by_customer,query=query,sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
+{% endfor %}''',orders_by_day=orders_by_day,query=query,sales=c.execute('SELECT coalesce(sum(qty*price),0) FROM orders').fetchone()[0],gross=c.execute('SELECT coalesce(sum(qty*(price-cost)),0) FROM orders').fetchone()[0])
 @app.get('/admin/sales/daily')
 def admin_daily_sales():
  if not session.get('admin'):

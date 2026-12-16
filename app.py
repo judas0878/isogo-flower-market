@@ -833,8 +833,9 @@ onmessage=async e=>{
 <p>Excelのセルやスマホの写真からコピーした文字を、下の例のようにタブかカンマで区切って貼り付けられます。</p>
 <textarea id="paste" rows="4" placeholder="白菊,菊,秀,2L,愛知,80,200"></textarea>
 <button id="readText">貼り付けた内容を追加</button></details></section>
-<label>上乗せ率（％）<input type="number" min="0" max="999" value="5" id="rate" style="width:90px"></label>
-<button id="calc">全行の売価を再計算</button> 1円未満は切り上げ
+<label>共通の上乗せ率（％）<input type="number" min="0" max="999" value="5" id="rate" style="width:90px"></label>
+<button id="calc">全行の売価を再計算</button>
+<p>商品ごとに上乗せ率を設定できます。空欄の行は共通の率を使います。売価は1円未満切り上げです。</p>
 <p>同一商品は在庫に加算し、残っている在庫も今回の単価に更新します。入荷本数だけ入力してください。</p>
 <datalist id="cats">{% for c in cats %}<option value="{{c}}">{% endfor %}</datalist>
 <div id="lines"></div><button id="add">＋ 空行を追加</button>
@@ -881,11 +882,27 @@ function refresh(){
  });
  $('total').textContent=rows.length+'件 ／ '+n+'本 ／ 仕入 '+sum.toLocaleString()+'円';
 }
-function calc(r){if($('rate').reportValidity())r.inputs[7].value=r.inputs[5].value?Math.ceil(+r.inputs[5].value*(100+Number($('rate').value))/100):''}
+function calc(r){
+ const rate=r.rate.value===''?$('rate'):r.rate;
+ if(r.rate.validity.badInput||!rate.checkValidity())return;
+ const cost=r.inputs[5].value;
+ const hundredths=Math.round(Number(rate.value)*100);
+ r.inputs[7].value=cost?Math.ceil(Number(cost)*(10000+hundredths)/10000):'';
+}
 function add(v=[]){
  if(rows.length>=100)return alert('100件までです');
  if(v[0]&&v[6]===undefined&&v.length===8&&rows.some(r=>values(r).slice(0,5).every((s,i)=>s===(v[i]||'')))&&!v[6])return;
- let box=document.createElement('article'),r={inputs:[],info:document.createElement('output')};
+ let box=document.createElement('article'),r={inputs:[],info:document.createElement('output'),rate:document.createElement('input')};
+ const rateLabel=document.createElement('label');
+ rateLabel.textContent='上乗せ率（％）';
+ r.rate.type='number';
+ r.rate.min='0';
+ r.rate.max='999';
+ r.rate.step='0.01';
+ r.rate.placeholder='共通';
+ r.rate.style.width='90px';
+ r.rate.oninput=()=>{calc(r);refresh()};
+ rateLabel.append(r.rate);
  ['商品名','分類','等級','階級','産地','仕入単価','入荷本数','販売単価'].forEach((t,i)=>{
  let l=document.createElement('label'),g=grades[i-2],x=document.createElement(g?'select':'input');
  l.textContent=t;
@@ -893,13 +910,17 @@ function add(v=[]){
  else{x.style.width=i===0?'190px':'114px';if(i===1)x.setAttribute('list','cats');if(i>=5){x.type='number';x.min=1;x.max=10000000}}
  x.value=v[i]??'';x.required=i<2||i>=5;
  x.oninput=()=>{if(i===5)calc(r);refresh()};
+ if(i===7)box.append(rateLabel);
  r.inputs.push(x);l.append(x);box.append(l)
  });
  button(box,'外す',()=>{rows.splice(rows.indexOf(r),1);box.remove();refresh()}).className='remove';
  box.append(r.info);$('lines').append(box);rows.push(r);if(!v[7])calc(r);refresh()
 }
 $('add').onclick=()=>add();
-$('calc').onclick=()=>{rows.forEach(calc);refresh()};
+$('calc').onclick=()=>{
+ if(!$('rate').reportValidity()||rows.some(r=>!r.rate.reportValidity()))return;
+ rows.forEach(calc);refresh()
+};
 async function send(k,v){
  let data=new FormData();data.append('csrf',{{csrf|tojson}});data.append('nonce',{{nonce|tojson}});data.append(k,v);
  let a=await fetch('/admin/bulk',{method:'POST',body:data}),s=await a.text();
@@ -913,7 +934,7 @@ $('save').onclick=async()=>{
  if(!rows.length)return alert('商品を追加してください');
  let data=[];
  for(let r of rows){
- if(r.inputs.some(x=>!x.reportValidity()))return;
+ if(!r.rate.reportValidity()||r.inputs.some(x=>!x.reportValidity()))return;
  let v=values(r),p=match(v);
  for(let j=0;j<2;j++)if(v[j+2]&&!grades[j][2].includes(v[j+2]))return alert(v[0]+' の等階級を選び直してください');
  data.push([...v,p?.id??null,p?[p.stock,p.cost,p.price]:null])

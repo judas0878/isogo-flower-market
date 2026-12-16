@@ -798,7 +798,15 @@ BULK_PAGE=r"""
 #bulk section{padding:16px;background:white;border:1px solid #ccdcd4;border-radius:14px;margin:14px 0}
 #bulk textarea{width:100%;font-size:16px}
 #bulk summary{cursor:pointer;padding:10px;font-weight:bold}
-#bulk article{border-top:2px solid #ddd;padding:14px 0}
+#bulk article{border:1px solid #ccdcd4;border-radius:14px;background:#fff;margin:12px 0;padding:16px}
+#bulk .product-title{font-size:1.2rem;margin:0 0 4px;overflow-wrap:anywhere}
+#bulk .product-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:12px}
+#bulk .product-fields label{min-width:0;margin:0}
+#bulk .product-fields input,#bulk .product-fields select{width:100%;min-width:0;box-sizing:border-box;margin:4px 0 0}
+#bulk .product-name{grid-column:1/-1}
+#bulk .product-prices{background:#eff7f1;border-radius:10px;padding:10px}
+#bulk .product-actions{display:flex;justify-content:flex-end;margin-top:8px}
+@media(max-width:520px){#bulk .product-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#bulk article{padding:12px}}
 #bulk label{display:inline-flex;flex-direction:column;font-size:15px;margin:3px}
 #bulk output{display:block;font-weight:bold;color:#12644d}
 #bulk .remove{background:#854833;color:white}
@@ -1093,7 +1101,8 @@ function refresh(){
  let v=values(r),p=match(v),q=Number(v[6])||0;
  n+=q;sum+=q*v[5];
  let photo=p||items.find(a=>a.name===v[0]&&a.category===v[1]&&a.photo?.startsWith('/product-photo/'));
- r.info.textContent=(i+1)+'　'+(p?'在庫 '+p.stock+' → '+(p.stock+q)+'本　旧売価 '+p.price+'円':'新規 '+q+'本')+(photo?.photo?'　写真あり':'')+(+v[7]<+v[5]?'　⚠ 原価割れ':'');
+ r.title.textContent=(i+1)+'. '+(v[0]||'商品名を入力');
+ r.info.textContent=(p?'在庫 '+p.stock+' → '+(p.stock+q)+'本　旧売価 '+p.price+'円':'新規 '+q+'本')+(photo?.photo?'　写真あり':'')+(+v[7]<+v[5]?'　⚠ 原価割れ':'');
  });
  $('total').textContent=rows.length+'件 ／ '+n+'本 ／ 仕入 '+sum.toLocaleString()+'円';
 }
@@ -1107,7 +1116,13 @@ function calc(r){
 function add(v=[]){
  if(rows.length>=100)return alert('100件までです');
  if(v[0]&&v[6]===undefined&&v.length===8&&rows.some(r=>values(r).slice(0,5).every((s,i)=>s===(v[i]||'')))&&!v[6])return;
- let box=document.createElement('article'),r={inputs:[],info:document.createElement('output'),rate:document.createElement('input')};
+ let box=document.createElement('article'),r={inputs:[],title:document.createElement('h2'),info:document.createElement('output'),rate:document.createElement('input')};
+ const identity=document.createElement('div'),prices=document.createElement('div'),actions=document.createElement('div');
+ r.title.className='product-title';
+ identity.className='product-fields';
+ prices.className='product-fields product-prices';
+ actions.className='product-actions';
+ box.append(r.title,r.info,identity,prices,actions);
  const rateLabel=document.createElement('label');
  rateLabel.textContent='上乗せ率（％）';
  r.rate.type='number';
@@ -1115,21 +1130,23 @@ function add(v=[]){
  r.rate.max='999';
  r.rate.step='0.01';
  r.rate.placeholder='共通';
- r.rate.style.width='90px';
+
  r.rate.oninput=()=>{calc(r);refresh()};
  rateLabel.append(r.rate);
  ['商品名','分類','等級','階級','産地','仕入単価','入荷本数','販売単価'].forEach((t,i)=>{
  let l=document.createElement('label'),g=grades[i-2],x=document.createElement(g?'select':'input');
  l.textContent=t;
  if(g){let opts=['',...g[2]];if(v[i]&&!opts.includes(v[i]))opts.push(v[i]);opts.forEach(s=>x.add(new Option(s||'指定なし',s)))}
- else{x.style.width=i===0?'190px':'114px';if(i===1)x.setAttribute('list','cats');if(i>=5){x.type='number';x.min=1;x.max=10000000}}
+ else{if(i===1)x.setAttribute('list','cats');if(i>=5){x.type='number';x.min=1;x.max=10000000}}
  x.value=v[i]??'';x.required=i<2||i>=5;
  x.oninput=()=>{if(i===5)calc(r);refresh()};
- if(i===7)box.append(rateLabel);
- r.inputs.push(x);l.append(x);box.append(l)
+ if(i===0)l.className='product-name';
+ const group=i<5?identity:prices;
+ if(i===7)group.append(rateLabel);
+ r.inputs.push(x);l.append(x);group.append(l)
  });
- button(box,'外す',()=>{rows.splice(rows.indexOf(r),1);box.remove();refresh()}).className='remove';
- box.append(r.info);$('lines').append(box);rows.push(r);if(!v[7])calc(r);refresh()
+ button(actions,'外す',()=>{rows.splice(rows.indexOf(r),1);box.remove();refresh()}).className='remove';
+ $('lines').append(box);rows.push(r);if(!v[7])calc(r);refresh()
 }
 $('add').onclick=()=>add();
 $('calc').onclick=()=>{

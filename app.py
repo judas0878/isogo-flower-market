@@ -220,10 +220,24 @@ def home():
   category_groups = product_category_groups(category_counts)
   return page("""<nav class="account" aria-label="会員メニュー"><strong>{{m.name}} 様</strong><div>
   <a class="secondary" href="/history">注文履歴</a><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="secondary">ログアウト</button></form></div></nav>
-  <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
-  <div class="catalog-heading"><h1>生花の商品一覧</h1><ol class="order-steps" aria-label="注文の流れ"><li aria-current="step">商品を選ぶ</li><li>注文確認</li><li>受付完了</li></ol></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
+  <div class="catalog-heading"><h1>生花の商品一覧</h1></div>{% for message in get_flashed_messages() %}<p class="error" role="alert">{{message}}</p>{% endfor %}
   {% if products %}
-  <p class="lead">注文する商品は「＋」で本数を追加できます。</p>
+  <style>
+  .catalog-product-list .product{grid-template-columns:minmax(0,1fr) 142px;align-items:center;padding:.65rem .55rem}
+  .catalog-product-list .product[hidden]{display:none}
+  .catalog-product-list .product > img{display:none}
+  .catalog-product-list .product-details h2{margin:0;font-size:1.08rem;overflow-wrap:anywhere}
+  .catalog-product-list .product-details > p{display:inline;margin:0 .25rem 0 0;font-size:.78rem}
+  .catalog-product-list .catalog-product-quantity{grid-column:2;display:grid;justify-items:center;gap:.1rem}
+  .catalog-product-list .quantity{width:142px;gap:3px}
+  .catalog-product-list .quantity input{min-width:0;padding:0;font-size:1.1rem;font-weight:700}
+  @media(min-width:540px){
+    .catalog-product-list .product{grid-template-columns:3.4rem minmax(0,1fr) 142px;gap:.65rem}
+    .catalog-product-list .product > img{display:block;grid-column:1}
+    .catalog-product-list .product-details{grid-column:2}
+    .catalog-product-list .catalog-product-quantity{grid-column:3}
+  }
+  </style>
   <div class="catalog-search" hidden>
   <label for="catalog-category">花の種類で絞り込む</label>
   <select id="catalog-category">
@@ -238,7 +252,7 @@ def home():
   <form class="order-form" method="post" action="/basket" id="order-form"><input type="hidden" name="csrf" value="{{csrf}}">
   <aside class="order-summary" hidden aria-label="選択中の商品"><div aria-live="polite"><span id="selected-quantity">0品・0本</span><strong id="selected-total">商品代 0円</strong></div><a class="secondary" href="#delivery-details">納品日を選ぶ</a></aside>
   <ul class="catalog-product-list" role="list" aria-label="掲載商品">{% for p in products %}<li class="product" data-search="{{p.name}} {{p.origin}} {{p.quality_grade}} {{p.size_class}}" data-category="{{p.category}}">
-  {% if p.photo %}<img src="{{p.photo}}" alt="" loading="lazy">{% else %}<span class="catalog-photo-empty">写真なし</span>{% endif %}
+  {% if p.photo %}<img src="{{p.photo}}" alt="" loading="lazy">{% endif %}
   <div class="product-details"><h2>{{p.name}}</h2>
   {% if p.category %}<p class="product-category">{{p.category}}</p>{% endif %}
   {% if p.origin %}<p>{{p.origin}}</p>{% endif %}
@@ -252,6 +266,7 @@ def home():
   <label for="method">受け取り方法</label><select id="method" name="method"><option>市場引取</option><option>配達</option></select>
   <label for="note">備考（任意）</label><input id="note" name="note" maxlength="500">
   <button>注文内容を確認する</button></div></form>
+  <p><a class="secondary" href="https://lin.ee/xHAutT5">LINEで友だち追加</a></p>
   <script src="{{ url_for('static', filename='order.js', v='catalog-categories') }}" defer></script>
   {% else %}<p class="panel">現在、掲載中の商品はありません。</p>{% endif %}""", title='商品一覧', m=m, products=products, category_groups=category_groups, category_counts=category_counts)
 
@@ -637,7 +652,10 @@ def admin_products():
 </nav>
 <h1>登録済み商品一覧</h1><a class="secondary" href="/admin/bulk">＋ 入荷を一括登録</a>
 <style>
-.quick-markup{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:0;padding:8px 12px;background:#eff7f1;border-radius:8px}
+.admin-product-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.35rem .8rem}
+.admin-product-actions details{min-width:0;max-width:100%}
+.admin-product-actions summary{width:fit-content;cursor:pointer;padding:.45rem .6rem;min-height:44px;border:1px solid var(--line);border-radius:.35rem;color:var(--deep);font-weight:700}
+.quick-markup{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:0;padding:8px 12px;background:#eff7f1;border-radius:8px}
 .quick-markup label{display:grid;gap:3px;margin:0;font-size:14px}
 .quick-markup input[type=number]{width:105px;margin:0}
 .quick-markup button{margin:0}
@@ -685,13 +703,16 @@ def admin_products():
     </p>
     <a class="secondary admin-product-edit" href="{{ url_for('admin_product_form', product_id=p.id) }}"
        aria-label="{{ p.name }}を編集">編集</a>
-    <form class="quantity-editor admin-product-stock-editor" method="post" id="stock-{{p.id}}" action="{{url_for('update_product_stock', product_id=p.id)}}">
+    <div class="admin-product-actions">
+    <details id="stock-{{p.id}}"><summary>在庫を変更</summary>
+    <form class="quantity-editor admin-product-stock-editor" method="post" action="{{url_for('update_product_stock', product_id=p.id)}}">
       <input type="hidden" name="csrf" value="{{csrf}}">
       <input type="hidden" name="q" value="{{query}}">
       <input type="hidden" name="category" value="{{category}}">
       {{ quantity_controls(p.stock, 0, '在庫本数', 'stock-qty-' ~ p.id) }}
-    </form>
+    </form></details>
     {% if p.cost > 0 %}
+    <details><summary>上乗せ率を変更</summary>
     <form class="quick-markup" action="{{url_for('update_product_markup', product_id=p.id)}}" method="post">
       <input name="csrf" type="hidden" value="{{csrf}}">
       <input name="cost" type="hidden" value="{{p.cost}}">
@@ -700,12 +721,15 @@ def admin_products():
       <label>上乗せ率（％）<input name="rate" type="number" inputmode="decimal" min="0" max="999" step="0.01" placeholder="例 5" required></label>
       <button type="submit">売価を更新</button>
       <output aria-live="polite" data-price="selling-price-{{p.id}}"></output>
-    </form>
+    </form></details>
     {% endif %}
+    </div>
   </li>
 {% endfor %}
 </ul>
 <script>
+const stockEditor = document.getElementById(location.hash.slice(1));
+if (stockEditor?.matches('.admin-product-actions details')) stockEditor.open = true;
 for(const form of document.querySelectorAll('.quick-markup')){
  const rate=form.elements.rate, button=form.querySelector('button'), status=form.querySelector('output');
  const yen=price=>Number(price).toLocaleString('ja-JP')+'円';
